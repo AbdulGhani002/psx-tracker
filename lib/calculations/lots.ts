@@ -1,4 +1,5 @@
 import type { Transaction } from "@/lib/types";
+import { inTradeOrder } from "./holding";
 
 // Dated FIFO cost-basis lots. Each BUY/RIGHT opens a lot; BONUS opens a
 // zero-cost lot (its acquisition date is the bonus date); SPLIT rescales open
@@ -37,9 +38,7 @@ function daysBetween(a: string, b: string): number {
 }
 
 export function buildLots(symbol: string, txs: Transaction[]): { openLots: Lot[]; disposals: Disposal[] } {
-  const sorted = [...txs].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-  );
+  const sorted = inTradeOrder(txs);
   const lots: Lot[] = [];
   const disposals: Disposal[] = [];
 

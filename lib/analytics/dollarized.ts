@@ -9,7 +9,7 @@
 // day's rate. USD/PKR is Yahoo's (PKR=X), an international series, and the
 // same one the model's report keeps under MACRO:usdpkr.
 
-import { heldAndSold } from "@/lib/calculations/holding";
+import { heldAndSold, inTradeOrder } from "@/lib/calculations/holding";
 import type { Transaction } from "@/lib/types";
 import { mongoBarsCache } from "@/lib/quant/store";
 import { fetchUsdPkrDaily } from "@/lib/timeseries/macro";
@@ -101,7 +101,7 @@ export type DollarBasisTx = { date: string | Date; type: string; shares?: number
 
 export function dollarCostBasis(txs: DollarBasisTx[], rates: RatePoint[], asOf: Date = new Date()): { shares: number; costUsd: number; dividendsUsd: number; realizedUsd: number; firstDate: string | null } {
   const s = { shares: 0, costUsd: 0, dividendsUsd: 0, realizedUsd: 0, firstDate: null as string | null };
-  const sorted = [...txs].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  const sorted = inTradeOrder(txs);
   for (const tx of sorted) {
     if (new Date(tx.date).getTime() > asOf.getTime()) break;
     const d = iso(tx.date);

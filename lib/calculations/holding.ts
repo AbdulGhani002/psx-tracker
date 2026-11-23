@@ -59,12 +59,57 @@ function step(s: HoldingDerived, tx: Transaction) {
   }
 }
 
-const byDate = (a: Transaction, b: Transaction) => new Date(a.date).getTime() - new Date(b.date).getTime();
 const empty = (): HoldingDerived => ({ shares: 0, totalCost: 0, avgCost: 0, realizedPL: 0, dividendsReceived: 0 });
+
+// Trades in the order they happened. A row carries only its day, so a day's
+// rows go in the order they were entered, and a sale that would take more
+// shares than are held at that point waits until the day's buys are in. A
+// ledger read newest first (as getAllTransactions returns it) or a day typed
+// out of order then gives the same position as one read in order: read newest
+// first, 18 Nov 2026's buy of 50 PPL came after its sales of 100 and left 50.
+type Ordered = { date: Date | string; type: string; shares?: number | null; ratio?: string | null; symbol?: string; createdAt?: Date | string | null; _id?: unknown };
+
+export function inTradeOrder<T extends Ordered>(txs: T[]): T[] {
+  const dayNo = (t: T) => Math.floor(new Date(t.date).getTime() / 86400000);
+  const time = (t: T) => new Date(t.date).getTime();
+  const made = (t: T) => (t.createdAt ? new Date(t.createdAt).getTime() || 0 : 0);
+  const sorted = [...txs].sort((a, b) => time(a) - time(b) || made(a) - made(b) || String(a._id ?? "").localeCompare(String(b._id ?? "")));
+  const held = new Map<string, number>();
+  const count = (t: T) => Math.abs(Number(t.shares) || 0);
+  const apply = (t: T) => {
+    const k = String(t.symbol ?? "");
+    const h = held.get(k) ?? 0;
+    if (t.type === "BUY" || t.type === "RIGHT" || t.type === "BONUS") held.set(k, h + count(t));
+    else if (t.type === "SELL") held.set(k, Math.max(0, h - count(t)));
+    else if (t.type === "SPLIT") {
+      const [a, b] = String(t.ratio ?? "").split(":").map((x) => Number(x.trim()));
+      if (a && b) held.set(k, h * (b / a));
+    }
+  };
+  const out: T[] = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j < sorted.length && dayNo(sorted[j]) === dayNo(sorted[i])) j++;
+    const waiting: T[] = [];
+    for (const t of sorted.slice(i, j)) {
+      if (t.type === "SELL" && count(t) > (held.get(String(t.symbol ?? "")) ?? 0) + 1e-9) waiting.push(t);
+      else {
+        apply(t);
+        out.push(t);
+      }
+    }
+    for (const t of waiting) {
+      apply(t);
+      out.push(t);
+    }
+    i = j;
+  }
+  return out;
+}
 
 export function deriveFromTransactions(txs: Transaction[]): HoldingDerived {
   const s = empty();
-  for (const tx of [...txs].sort(byDate)) step(s, tx);
+  for (const tx of inTradeOrder(txs)) step(s, tx);
   return s;
 }
 
@@ -97,7 +142,7 @@ export function moneyAtWork(txs: Transaction[], asOf: Date = new Date()): MoneyA
     const a = Math.max(last, from), b = Math.min(to, end);
     if (b > a) costDays12m += s.totalCost * (b - a);
   };
-  for (const tx of [...txs].sort(byDate)) {
+  for (const tx of inTradeOrder(txs)) {
     const d = dayOf(tx.date);
     if (d > end) break;
     accrue(d);
@@ -128,7 +173,7 @@ export function heldAndSold(txs: Transaction[], asOf: Date = new Date(), unit: (
   let shares = 0, cost = 0;
   let earned: Array<{ day: number; amount: number }> = []; // dividends on the shares held
   const sold = { shares: 0, cost: 0, proceeds: 0, dividends: 0 };
-  for (const tx of [...txs].sort(byDate)) {
+  for (const tx of inTradeOrder(txs)) {
     const d = dayOf(tx.date);
     if (d > end) break;
     const amount = tx.netAmount * unit(tx);
