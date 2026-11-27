@@ -1,7 +1,7 @@
 // Single source of truth for the app version + changelog.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release.
 
-export const APP_VERSION = "11.37.1";
+export const APP_VERSION = "11.38.0";
 
 export const BUILD_DATE =
   process.env.NEXT_PUBLIC_BUILD_DATE ?? "";
@@ -17,6 +17,16 @@ export type ChangelogEntry = {
 
 // Reverse-chronological. Newest first.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "11.38.0",
+    date: "2026-11-27",
+    title: "Swing",
+    changes: [
+      "A Swing page that runs your swing rulebook on every KSE-100 share each evening: the market filter, the buys for the next session with their limit, stop, shares and risk, and the shares in a pullback to watch.",
+      "A paper book trades every signal at the next open and keeps the stops, the half at +2R, the exits and the breakers, with R, win rate and expectancy.",
+      "A backtest of the same rules over the years, the last three kept apart, and one Telegram message each evening.",
+    ],
+  },
   {
     version: "11.37.1",
     date: "2026-11-23",

@@ -33,6 +33,7 @@ import { eventsMessage, missedMpcMessage, nextTradingDay, policyMessage } from "
 import { freshPolicyStep } from "@/lib/market-history";
 import { rolledMessage } from "@/lib/fixed-income/rollover";
 import { readAlerts } from "@/lib/prices/sweep";
+import { swingAlerts } from "@/lib/swing/data";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -46,7 +47,7 @@ type Candidate = { key: string; message: string };
 const PRICE_KEYS = ["drift", "near-ceiling", "near-buy", "fipi", "kmi-drop", "sellsig"];
 // The user's own lists and rules: they fire only for what was set on them,
 // so they have their own switch, apart from the market alerts above.
-const LIST_KEYS = ["buy-zone", "rule", "rules", "index-week", "missed", "principles"];
+const LIST_KEYS = ["buy-zone", "rule", "rules", "index-week", "missed", "principles", "swing"];
 
 function wanted(key: string, s: any): boolean {
   const prefix = key.split(":")[0];
@@ -487,6 +488,9 @@ async function runAlertsForCurrentUser(forceDigest = false) {
   // How the night's read of the exchange went (lib/prices/sweep): one line
   // the morning after, and a warning in the evening if it has not started.
   candidates.push(...(await readAlerts(await uid()).catch(() => [])));
+  // The swing rulebook (lib/swing): from 6 pm, the next session's buys and
+  // sells, today's fills and stops, and the shares to watch.
+  candidates.push(...(await swingAlerts(await uid()).catch(() => [])));
 
   // Insert-only dedup: a successful insert means this key is fresh today.
   // Scoped by userId so each user has their own daily dedupe slots.

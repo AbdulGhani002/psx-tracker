@@ -22,14 +22,16 @@ const pkDay = (now: number) => new Date(now + 5 * 3600_000).toISOString().slice(
 
 type Sweep = { day: string; items: string[]; done: number; indexPages: number; startedAt?: string; nextAt: string; finishBy: string; read: number; missed: number; closes: boolean; finishedAt?: string };
 
-// What is wanted of the site: the index pages, the shares held and on the
-// buy list (their letters say a dividend before the ex-date), then the rest,
-// read longest ago first, up to `max` in all.
+// What is wanted of the site: the index pages, the shares held, on the buy
+// list (their letters say a dividend before the ex-date) and in the swing
+// books (a results board meeting ahead is an exit), then the rest, read
+// longest ago first, up to `max` in all.
 export async function pagesWanted(max = DAILY_PAGES): Promise<{ indices: string[]; held: string[]; rest: string[] }> {
   await connectDb();
   const all = await qualityUniverse();
   const read = await lastRead(all);
-  const held = [...new Set([...((await HoldingModel.find({ currentShares: { $gt: 0 } }, { symbol: 1 }).lean()) as any[]).map((h) => String(h.symbol)), ...((await BuyListModel.distinct("symbol", {})) as string[])])];
+  const swing = ((await FeedSnapshotModel.find({ key: /^swing:state:/ }, { "data.book.open.symbol": 1, "data.book.pending.symbol": 1 }).lean()) as any[]).flatMap((d) => [...(d.data?.book?.open ?? []), ...(d.data?.book?.pending ?? [])].map((x: any) => String(x.symbol)));
+  const held = [...new Set([...((await HoldingModel.find({ currentShares: { $gt: 0 } }, { symbol: 1 }).lean()) as any[]).map((h) => String(h.symbol)), ...((await BuyListModel.distinct("symbol", {})) as string[]), ...swing])];
   const rest = all.filter((s) => !held.includes(s)).sort((a, b) => (read.get(a) ?? 0) - (read.get(b) ?? 0));
   return { indices: ["/indices", ...INDEX_SERIES.map((c) => `/indices/${c}`)], held, rest: rest.slice(0, Math.max(0, max - held.length)) };
 }
