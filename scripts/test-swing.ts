@@ -3,7 +3,7 @@
 //
 //   npx tsx scripts/test-swing.ts
 
-import { addDays, atr, backtest, emptyBook, market, prepare, prepareIndex, riskPctOf, signalAt, sizeTrade, sma, stats, stepDay, SWING, watchAt, type Bar, type Book, type Closed, type Series } from "../lib/calculations/swing";
+import { addDays, atr, backtest, emptyBook, equalWeightIndex, market, prepare, prepareIndex, riskPctOf, signalAt, sizeTrade, sma, spliceIndex, stats, stepDay, targetsOf, watchAt, type Bar, type Book, type Closed, type Series } from "../lib/calculations/swing";
 
 let pass = 0, fail = 0;
 function check(name: string, cond: boolean, got?: unknown) {
@@ -17,7 +17,7 @@ const flat: Bar[] = [0, 1, 2].map((k) => ({ date: `2026-01-0${k + 1}`, open: 10,
 check("true range averages high less low", near(atr(flat, 2)[2], 2));
 
 // A share trending up, then a five-day pullback to its 20-day on light
-// volume, then a close above the day before's high.
+// volume, then a close above the day before's high on heavy volume.
 const days: string[] = [];
 let d = "2025-01-01";
 while (days.length < 300) {
@@ -25,7 +25,7 @@ while (days.length < 300) {
   if (w !== 0 && w !== 6) days.push(d);
   d = addDays(d, 1);
 }
-function trendBars(n: number, pullAt: number, start = 100): Bar[] {
+function trendBars(n: number, pullAt: number, start = 100, upVolume = 3_200_000): Bar[] {
   const out: Bar[] = [];
   let c = start;
   for (let k = 0; k < n; k++) {
@@ -34,7 +34,7 @@ function trendBars(n: number, pullAt: number, start = 100): Bar[] {
     else if (k < pullAt + 5) c = c * 0.993;
     else c = c * 1.012;
     const light = k >= pullAt && k < pullAt + 5;
-    out.push({ date: days[k], open: prev, high: Math.max(prev, c) * 1.004, low: Math.min(prev, c) * 0.996, close: c, volume: light ? 1_200_000 : 2_000_000 });
+    out.push({ date: days[k], open: prev, high: Math.max(prev, c) * 1.004, low: Math.min(prev, c) * 0.996, close: c, volume: light ? 1_200_000 : k === pullAt + 5 ? upVolume : 2_000_000 });
   }
   return out;
 }
@@ -46,8 +46,11 @@ const m = market(ix, days[trig]);
 check("the market filter is on above the 200-day", !!m && m.on, m);
 const w = watchAt(s, trig - 1, m?.ret ?? null);
 check("the day before: a setup to watch, the trigger its high", !!w && near(w.trigger, s.bars[trig - 1].high) && w.pullbackDays >= 3 && w.pullbackDays <= 10, w);
+check("and the volume it needs: 1.5 times the 20-day", !!w && w.volNeed === Math.ceil(1.5 * s.vol20[trig - 1]), [w?.volNeed, s.vol20[trig - 1]]);
 const sg = signalAt(s, trig, m?.ret ?? null);
-check("the close above the day before's high is a buy", !!sg && sg.pullbackDays >= 3 && sg.pullbackDays <= 10 && !sg.skip, sg);
+check("the close above the day before's high is a buy", !!sg && sg.pullbackDays >= 3 && sg.pullbackDays <= 10 && !sg.skip && sg.volX >= 1.5, sg);
+const quiet = prepare("QUIET", "Banks", trendBars(N, PULL, 100, 2_000_000));
+check("the same close on ordinary volume is no buy", signalAt(quiet, trig, m?.ret ?? null) === null);
 if (sg) {
   check("the limit is 2% over the close", near(sg.limit, Math.round(s.bars[trig].close * 1.02 * 100) / 100));
   const pbLow = Math.min(...s.bars.slice(PULL, trig).map((b) => b.low));
@@ -105,19 +108,19 @@ check("+2R sells half and moves the stop to entry", r.book.open[0]?.partial === 
 r = run(r.book, [winS], 3);
 check("the rest goes on a close under the 20-day", r.book.open[0]?.exitNext === "closed below its 20-day" || r.book.closed.length === 1, r.book.open[0] ?? r.book.closed[0]);
 
+check("target 1 is entry plus 2R", targetsOf(100, 95).tp1 === 110 && targetsOf(100, 95).r === 5, targetsOf(100, 95));
+
 const slowRows: Array<[number, number, number, number]> = [[100, 100, 100, 100], [100, 101, 99.5, 100]];
 for (let k = 0; k < 11; k++) slowRows.push([100, 100.5, 99.6, 100.2]);
 const slow = series("SLW", "Banks", slowRows);
 let rb: Book = { ...emptyBook(500_000), pending: [pend("SLW", 102, 95)] };
-for (let k = 1; k <= 10; k++) rb = run(rb, [slow], k).book;
-check("10 sessions under +0.5R: out at the next open", rb.open[0]?.exitNext?.startsWith("10 sessions") === true, rb.open[0]);
-rb = run(rb, [slow], 11).book;
-check("and sold at that open", rb.open.length === 0 && rb.closed[0]?.reason.startsWith("10 sessions") === true && rb.closed[0].exit === 100, rb.closed[0]);
+for (let k = 1; k <= 12; k++) rb = run(rb, [slow], k).book;
+check("no time limit: a slow trade stays while over its stop", rb.open.length === 1 && !rb.open[0].exitNext && rb.open[0].sessions === 12, rb.open[0]);
 let bb: Book = { ...emptyBook(500_000), pending: [pend("SLW", 102, 95)] };
 bb = run(bb, [slow], 1, { board: ["SLW"] }).book;
 check("a results meeting ahead under +1R: out", bb.open[0]?.exitNext === "results board meeting ahead", bb.open[0]);
 
-const sigs = ["A1", "A2", "A3", "B1", "C1"].map((sym, k) => ({ symbol: sym, sector: sym.startsWith("A") ? "Banks" : sym === "B1" ? "Cement" : "Oil", date: day(0), close: 100, limit: 102, stop: 95, stopPct: 5, pullbackDays: 4, pullbackLow: 96, ma20: 99, atr: 2, rs: 10 - k, turnover: 2e8 }));
+const sigs = ["A1", "A2", "A3", "B1", "C1"].map((sym, k) => ({ symbol: sym, sector: sym.startsWith("A") ? "Banks" : sym === "B1" ? "Cement" : "Oil", date: day(0), close: 100, limit: 102, stop: 95, stopPct: 5, pullbackDays: 4, pullbackLow: 96, ma20: 99, atr: 2, rs: 10 - k, turnover: 2e8, volX: 2 }));
 const many = ["A1", "A2", "A3", "B1", "C1"].map((sym) => series(sym, "x", [[100, 100, 100, 100]]));
 r = run(emptyBook(500_000), many, 0, { signals: sigs });
 check("at most 4 at once, 2 a sector", r.book.pending.length === 4 && r.book.pending.filter((p) => p.sector === "Banks").length === 2, r.book.pending.map((p) => p.symbol));
@@ -131,6 +134,8 @@ check("0.5% for the first 30 trades, then 1%", riskPctOf({ ...emptyBook(1), take
 check("6% below the peak halves the risk", riskPctOf({ ...emptyBook(1), taken: 30 }, 6) === 0.5);
 r = run({ ...emptyBook(500_000), peak: 560_000 }, many, 0, { signals: sigs });
 check("10% below the peak: a month with no new trades", !!r.book.noNewUntil && r.book.pending.length === 0, r.book.noNewUntil);
+const after = run({ ...r.book, noNewUntil: day(-1) }, many, 0, { signals: sigs });
+check("the month over, buys go on although the fall is the same", after.book.pending.length > 0 && after.book.noNewUntil === day(-1), after.book.noNewUntil);
 r = run({ ...emptyBook(500_000), peak: 640_000 }, many, 0, { signals: sigs });
 check("20% below the peak: stopped for a review", !!r.book.halted);
 
@@ -138,8 +143,20 @@ const mk = (rr: number): Closed => ({ symbol: "X", sector: "x", entryDate: "", e
 const st = stats([mk(2), mk(2), mk(-1), mk(-1), mk(-1)]);
 check("the rulebook's expectancy: 40% at +2R, 60% at -1R is +0.2R", st.expectancyR === 0.2 && st.winRate === 0.4, st);
 
+// The stand-in index: the average move, a bonus left out, joined to the real one.
+const two = [
+  [{ date: "2020-01-01", close: 100 }, { date: "2020-01-02", close: 102 }, { date: "2020-01-03", close: 51 }, { date: "2020-01-04", close: 52 }],
+  [{ date: "2020-01-01", close: 50 }, { date: "2020-01-02", close: 49 }, { date: "2020-01-03", close: 49 }, { date: "2020-01-04", close: 50 }],
+];
+const ew = equalWeightIndex(two, "2020-01-04", 1);
+check("an equal-weight day is the average move", near(ew[0].close, 1000 * (1 + (0.02 - 0.02) / 2)), ew);
+check("a halving from a bonus is not a move", near(ew[1].close, ew[0].close * 1), ew[1]);
+check("days from the real series on are left to it", ew.every((p) => p.date < "2020-01-04"));
+const spliced = spliceIndex(ew, [{ date: "2020-01-04", close: 5000 }, { date: "2020-01-05", close: 5050 }]);
+check("the stand-in meets the real index where it starts", spliced.length === ew.length + 2 && near(spliced[ew.length - 1].close, 5000) && spliced[ew.length].date === "2020-01-04" && near(spliced[0].close / spliced[ew.length - 1].close, ew[0].close / ew[ew.length - 1].close), spliced);
+
 const bt = backtest([s], ix, { from: days[210], to: days[N - 1], capital: 500_000 });
-check("a backtest runs over the days", bt.equity.length > 0 && bt.from === days[210], { trades: bt.trades.length, end: bt.end });
+check("a backtest runs over the days, the last three years apart", bt.equity.length > 0 && bt.from === days[210] && bt.holdout.from >= bt.holdoutFrom, { trades: bt.trades.length, inSample: bt.inSample.end, holdout: bt.holdout.end });
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 if (fail > 0) process.exit(1);

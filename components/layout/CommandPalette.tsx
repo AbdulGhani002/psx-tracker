@@ -33,7 +33,7 @@ const PAGES: Item[] = [
   { id: "p-rules", label: "Price rules", hint: "add on falls and sell on rises from your average price", group: "Pages", href: "/rules" },
   { id: "p-export", label: "Export", hint: "trades and dividends for a period, CSV or PDF", group: "Pages", href: "/export" },
   { id: "p-yearly", label: "Yearly", hint: "profit by financial year, by share, against the market", group: "Pages", href: "/portfolio?tab=yearly" },
-  { id: "p-strategy", label: "Strategy", hint: "market phase, buying in steps, dry powder, monthly rates", group: "Pages", href: "/strategy" },
+  { id: "p-swing", label: "Swing", hint: "swing rulebook: next-session buys, paper book, backtest", group: "Pages", href: "/swing-trades" },
   { id: "p-fair-pe", label: "Fair P/E", hint: "sector P/E and dividend yields by year, fair at your rates", group: "Pages", href: "/fair-pe" },
   { id: "p-principles", label: "Principles", hint: "your own rules for how and why you invest", group: "Pages", href: "/principles" },
   { id: "p-rebalance", label: "Rebalance", hint: "target allocation, deployment", group: "Pages", href: "/rebalance" },

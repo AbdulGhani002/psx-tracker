@@ -324,7 +324,7 @@ async function runAlertsForCurrentUser(forceDigest = false) {
         await AlertLogModel.create({ userId: me, dedupeKey: "kse-zone:armed", kind: "kse-zone", message: "" }).catch(() => {});
       } else if (newly.length > 0) {
         for (const t of newly.slice(0, -1)) await quiet(t);
-        candidates.push({ key: keyOf(newly[newly.length - 1]), message: `${kseStepMessage(s.plan, k, newly.map((t) => t.n))}\n   ${appOrigin()}/strategy` });
+        candidates.push({ key: keyOf(newly[newly.length - 1]), message: kseStepMessage(s.plan, k, newly.map((t) => t.n)) });
       }
     }
   } catch {

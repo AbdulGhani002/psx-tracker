@@ -13,14 +13,19 @@ const nextConfig = {
       // calendar, and the sell-discipline engine still reads analytics ratings
       // for sector-median PE. Only the screens are gone.
       // 11 Oct 2026: the swing trades page went; buying and selling are on
-      // the strategy page.
+      // the strategy page. 27 Nov 2026: a Swing page came back, at
+      // /swing-trades, since browsers keep the old permanent /swing redirect;
+      // /swing now points there for the rest, temporarily so it is not kept.
       // 13 Oct 2026: the valuation page, the sector watchlist and the model's
       // full report went; the buy list keeps the shares and their prices.
       { source: "/valuation", destination: "/buy-list", permanent: false },
       { source: "/valuation/:symbol", destination: "/buy-list", permanent: false },
       { source: "/watchlist", destination: "/buy-list", permanent: false },
       { source: "/analysis/details", destination: "/analysis", permanent: false },
-      { source: "/swing", destination: "/strategy", permanent: true },
+      { source: "/swing", destination: "/swing-trades", permanent: false },
+      // 27 Nov 2026: the strategy page went, on the user's word; its plan
+      // still feeds the weekly statement and the KSE-100 step alerts.
+      { source: "/strategy", destination: "/", permanent: false },
       { source: "/log", destination: "/transactions", permanent: true },
       { source: "/model", destination: "/wealth", permanent: true },
       { source: "/news", destination: "/", permanent: true },

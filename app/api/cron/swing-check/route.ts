@@ -29,6 +29,6 @@ export async function POST(req: Request) {
     scan: board.scan ? { ...board.scan, watch: board.scan.watch.slice(0, 6), passed: board.scan.passed.slice(0, 10) } : null,
     paper: { startedOn: board.startedOn, taken: board.taken, stats: board.stats },
     line,
-    backtest: bt ? { from: bt.from, to: bt.to, names: bt.names, trades: bt.tradeCount, end: bt.end, cagrPct: bt.cagrPct, maxDdPct: bt.maxDdPct, halted: bt.halted, inSample: bt.inSample, holdout: bt.holdout, byYear: bt.byYear, cal: bt.cal, indexFrom: bt.indexFrom } : null,
+    backtest: bt ? { from: bt.from, to: bt.to, names: bt.names, trades: bt.tradeCount, inSample: bt.inSample, holdout: bt.holdout, byYear: bt.byYear, cal: bt.cal, indexFrom: bt.indexFrom, standIn: bt.standIn ?? null, realFrom: bt.realFrom ?? null } : null,
   });
 }

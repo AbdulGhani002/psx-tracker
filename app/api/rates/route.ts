@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
       const token = (settings as any).telegramBotToken, chatId = (settings as any).telegramChatId;
       if (token && chatId) {
         const label = new Date(p.month + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-        const text = [`📊 <b>Strategy for ${esc(label)}</b>`, ...s.plan.steps.map((x) => `• ${esc(x)}`), "", `<a href="${appOrigin()}/strategy">Open the strategy</a>`].join("\n");
+        const text = [`📊 <b>Strategy for ${esc(label)}</b>`, ...s.plan.steps.map((x) => `• ${esc(x)}`), "", `<a href="${appOrigin()}/">Open the app</a>`].join("\n");
         sent = (await sendTelegram(token, chatId, text.slice(0, 4000))).ok;
       }
     }

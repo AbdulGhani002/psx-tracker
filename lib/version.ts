@@ -1,7 +1,7 @@
 // Single source of truth for the app version + changelog.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release.
 
-export const APP_VERSION = "11.38.0";
+export const APP_VERSION = "11.39.0";
 
 export const BUILD_DATE =
   process.env.NEXT_PUBLIC_BUILD_DATE ?? "";
@@ -17,6 +17,17 @@ export type ChangelogEntry = {
 
 // Reverse-chronological. Newest first.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "11.39.0",
+    date: "2026-11-27",
+    title: "Swing targets and better rules",
+    changes: [
+      "Every buy and open trade now shows where to sell: the stop sells all, TP1 sells half at +2R and moves the stop to entry, and TP2 sells the rest after a close under the 20-day average. The evening Telegram message says the same.",
+      "Two rule changes. The buy day needs 1.5 times the 20-day volume, and the rule that sold after 10 sessions under +0.5R is gone. Over 2012 to Nov 2023 the old rules lost 0.18R a trade and won 37%. The new ones make 0.41R and win 45%. Over the last three years, kept out of the choice, they make 0.59R and win 52%.",
+      "The Swing page moved to /swing-trades, and the Strategy page is gone.",
+      "The paper book started again under the new rules.",
+    ],
+  },
   {
     version: "11.38.0",
     date: "2026-11-27",

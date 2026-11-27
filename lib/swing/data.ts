@@ -6,13 +6,12 @@ import { runAsUser } from "@/lib/auth/current-user";
 import { getBookFigures } from "@/lib/analytics/dashboard";
 import { fetchIndexConstituents } from "@/lib/timeseries/dps-indices";
 import { KSE100_FALLBACK } from "@/lib/quant/universe";
-import { loadLongIndex } from "@/lib/quant/index-history";
-import { mongoBarsCache } from "@/lib/quant/store";
 import { SHEET_PREFIX } from "@/lib/quant/sheet-bars";
 import type { DayRow } from "@/lib/timeseries/psx-history";
-import { addDays, backtest, emptyBook, equityOf, market, prepare, prepareIndex, riskPctOf, signalAt, stats, stepDay, SWING, watchAt, type Backtest, type Bar, type Book, type DayEvent, type Open, type Series, type Signal, type Stats, type Watch } from "@/lib/calculations/swing";
+import { addDays, backtest, emptyBook, equalWeightIndex, equityOf, market, prepare, prepareIndex, riskPctOf, signalAt, spliceIndex, stats, stepDay, SWING, targetsOf, watchAt, type Backtest, type Bar, type Book, type DayEvent, type Open, type Series, type Signal, type Stats, type Watch } from "@/lib/calculations/swing";
 import { dayLabel, isWeekday, lastTradingDay } from "@/lib/calculations/sweep";
 import { marketHolidays } from "@/lib/market-calendar";
+import { appOrigin } from "@/lib/auth/mailer";
 
 // The swing book each night (lib/calculations/swing): the KSE-100 shares
 // from the kept index page, their bars from the feed store with the real
@@ -31,7 +30,11 @@ const pkToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0,
 type Raw = { date: string; close: number; volume: number; vwap: number };
 type State = { book: Book; lastDay: string; capitalSetOn: string; startedOn: string };
 
-export type SwingBuy = { symbol: string; sector: string; close: number; limit: number; stop: number; stopPct: number; shares: number; riskRs: number; cost: number; rs: number; pullbackDays: number };
+// tp1 is worked from the signal's close; once filled it is entry plus twice
+// the entry less the stop. ma20 is where target 2 stands today: the rest
+// sells after a close below it.
+export type SwingBuy = { symbol: string; sector: string; close: number; limit: number; stop: number; stopPct: number; tp1: number; ma20: number; volX: number; shares: number; riskRs: number; cost: number; rs: number; pullbackDays: number };
+export type SwingHeld = Open & { close: number; r: number; tp1: number; ma20: number | null };
 export type SwingPass = { symbol: string; close: number; stop: number; why: string };
 export type SwingScan = {
   day: string;
@@ -44,7 +47,7 @@ export type SwingScan = {
   buys: SwingBuy[];
   passed: SwingPass[];
   watch: Watch[];
-  open: Array<Open & { close: number; r: number }>;
+  open: SwingHeld[];
   events: DayEvent[];
   breaker: string | null;
   universe: number;
@@ -101,7 +104,7 @@ function toBars(sym: string, raw: Raw[], real: Map<string, Map<string, DayRow>>,
   });
 }
 
-async function loadSeries(full: boolean): Promise<{ series: Series[]; index: ReturnType<typeof prepareIndex>; cal: { up: number; down: number; samples: number }; indexFrom: string | null }> {
+async function loadSeries(full: boolean): Promise<{ series: Series[]; index: ReturnType<typeof prepareIndex>; cal: { up: number; down: number; samples: number }; indexFrom: string | null; standIn: string | null; realFrom: string | null }> {
   const syms = await universe();
   const [raw, sheets, ixDoc] = await Promise.all([rawBars(syms), sheetDays(400), FeedSnapshotModel.findOne({ key: "eod:bars:KSE100" }, { data: 1 }).lean() as Promise<any>]);
   const real = new Map(sheets.map((s) => [s.date, new Map(s.rows.map((r) => [r[0], r]))]));
@@ -115,11 +118,17 @@ async function loadSeries(full: boolean): Promise<{ series: Series[]; index: Ret
   }
   const recent = ((Array.isArray(ixDoc?.data) ? ixDoc.data : ixDoc?.data?.bars) ?? []) as Raw[];
   let points = recent.map((b) => ({ date: b.date, close: b.close }));
-  if (full) {
-    const long = await loadLongIndex(mongoBarsCache(24 * 30), recent as any).catch(() => null);
-    if (long && long.bars.length > points.length) points = long.bars;
+  let standIn: string | null = null;
+  if (full && points.length) {
+    // Before the exchange's own series starts (Sep 2021; Yahoo's ^KSE is
+    // gone), an equal-weight index of the same shares stands in.
+    const stand = equalWeightIndex(series.map((s) => s.bars.map((b) => ({ date: b.date, close: b.close }))), points[0].date);
+    if (stand.length > SWING.marketMa) {
+      standIn = stand[0].date;
+      points = spliceIndex(stand, points);
+    }
   }
-  return { series, index: prepareIndex(points), cal, indexFrom: points[0]?.date ?? null };
+  return { series, index: prepareIndex(points), cal, indexFrom: points[0]?.date ?? null, standIn, realFrom: recent[0]?.date ?? null };
 }
 
 async function boardAheadSet(day: string): Promise<Set<string>> {
@@ -201,7 +210,8 @@ export async function ensureSwingDay(userId: string): Promise<void> {
     const sigBy = new Map(signals.map((s) => [s.symbol, s]));
     const buys: SwingBuy[] = state.book.pending.map((p) => {
       const sg = sigBy.get(p.symbol);
-      return { symbol: p.symbol, sector: p.sector, close: sg?.close ?? 0, limit: p.limit, stop: p.stop, stopPct: sg?.stopPct ?? 0, shares: p.shares, riskRs: Math.round(p.shares * ((sg?.close ?? p.limit) - p.stop)), cost: Math.round(p.shares * (sg?.close ?? p.limit)), rs: sg?.rs ?? 0, pullbackDays: sg?.pullbackDays ?? 0 };
+      const ref = sg?.close ?? p.limit;
+      return { symbol: p.symbol, sector: p.sector, close: sg?.close ?? 0, limit: p.limit, stop: p.stop, stopPct: sg?.stopPct ?? 0, tp1: targetsOf(ref, p.stop).tp1, ma20: sg?.ma20 ?? 0, volX: sg?.volX ?? 0, shares: p.shares, riskRs: Math.round(p.shares * (ref - p.stop)), cost: Math.round(p.shares * ref), rs: sg?.rs ?? 0, pullbackDays: sg?.pullbackDays ?? 0 };
     });
     const blocked = state.book.halted ? "stopped for a review" : state.book.pauseUntil && state.book.pauseUntil > day ? `paused until ${state.book.pauseUntil}` : state.book.noNewUntil && state.book.noNewUntil > day ? `no new trades until ${state.book.noNewUntil}` : null;
     const passed: SwingPass[] = signals.filter((s) => !pendingSyms.has(s.symbol)).map((s) => ({ symbol: s.symbol, close: s.close, stop: s.stop, why: s.skip ?? (!m?.on ? "market filter off" : blocked ?? (state!.book.open.some((o) => o.symbol === s.symbol) ? "held already" : "4 open or 2 in its sector")) }));
@@ -226,7 +236,10 @@ export async function ensureSwingDay(userId: string): Promise<void> {
       watch: watch.slice(0, 12),
       open: state.book.open.map((o) => {
         const c = closeOf(o.symbol) ?? o.entry;
-        return { ...o, close: c, r: Math.round(((c - o.entry) / (o.entry - o.initialStop)) * 100) / 100 };
+        const s = bySym.get(o.symbol);
+        const i = s?.at.get(day);
+        const ma = s && i != null && s.sma20[i] > 0 ? Math.round(s.sma20[i] * 100) / 100 : null;
+        return { ...o, close: c, r: Math.round(((c - o.entry) / (o.entry - o.initialStop)) * 100) / 100, tp1: targetsOf(o.entry, o.initialStop).tp1, ma20: ma };
       }),
       events,
       breaker: blocked ?? (ddPct >= SWING.ddHalvePct ? `${ddPct.toFixed(1)}% below the peak: risk halved` : null),
@@ -245,11 +258,11 @@ export async function ensureSwingBacktest(force = false): Promise<void> {
   await connectDb();
   const doc: any = await FeedSnapshotModel.findOne({ key: BACKTEST }, { updatedAt: 1 }).lean();
   if (!force && doc?.updatedAt && Date.now() - new Date(doc.updatedAt).getTime() < 7 * 86400000) return;
-  const { series, index, cal, indexFrom } = await loadSeries(true);
+  const { series, index, cal, indexFrom, standIn, realFrom } = await loadSeries(true);
   const to = index.dates[index.dates.length - 1];
   const from = index.dates[Math.min(index.dates.length - 1, SWING.marketMa + 10)];
   const bt: Backtest = backtest(series, index, { from: from < "2012-01-01" ? "2012-01-01" : from, to, capital: 500_000 });
-  await saveDoc(BACKTEST, { ...bt, trades: bt.trades.slice(-40), tradeCount: bt.trades.length, cal, indexFrom, names: series.length }, `${bt.from} to ${bt.to}: ${bt.trades.length} trades`);
+  await saveDoc(BACKTEST, { ...bt, trades: bt.trades.slice(-40), tradeCount: bt.trades.length, cal, indexFrom, standIn, realFrom, names: series.length }, `${bt.from} to ${bt.to}: ${bt.trades.length} trades`);
 }
 
 export type SwingBoard = {
@@ -258,7 +271,7 @@ export type SwingBoard = {
   closed: Book["closed"];
   startedOn: string | null;
   taken: number;
-  backtest: (Backtest & { tradeCount: number; cal: { up: number; down: number; samples: number }; indexFrom: string | null; names: number }) | null;
+  backtest: (Backtest & { tradeCount: number; cal: { up: number; down: number; samples: number }; indexFrom: string | null; standIn?: string | null; realFrom?: string | null; names: number }) | null;
 };
 
 export async function getSwingBoard(userId: string): Promise<SwingBoard> {
@@ -277,6 +290,7 @@ export async function swingSymbols(): Promise<string[]> {
 }
 
 const money = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}m` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
 // The evening line for the alerts job: from 6 pm in Karachi once the day's
 // closing file is in, what to buy at the next open, what to sell, what
@@ -297,13 +311,15 @@ export async function swingAlerts(userId: string, now = Date.now(), check = fals
   lines.push(`📈 <b>Swing</b> ${dayLabel(scan.day)}: ${scan.market ? (scan.market.on ? "market filter on" : "market filter off, no new buys") : "no index close"}${scan.breaker ? `, ${scan.breaker}` : ""}.`);
   if (scan.buys.length) {
     lines.push(`Buy next session, limit order, none if it opens higher:`);
-    for (const b of scan.buys) lines.push(`• ${b.symbol} at or under ${money(b.limit)}, stop ${money(b.stop)}, ${b.shares} shares, risk Rs ${b.riskRs.toLocaleString()}`);
+    for (const b of scan.buys) lines.push(`• ${b.symbol} at or under ${money(b.limit)}, ${b.shares} shares, risk Rs ${b.riskRs.toLocaleString()}. Stop ${money(b.stop)} sells all. TP1 ${money(b.tp1)} sells half, stop to entry. TP2 sells the rest after a close below the 20-day (${money(b.ma20)} now).`);
   }
   const sells = scan.open.filter((o) => o.exitNext);
   if (sells.length) lines.push(`Sell at the open: ${sells.map((o) => `${o.symbol} (${o.exitNext})`).join(", ")}.`);
+  const held = scan.open.filter((o) => !o.exitNext);
+  if (held.length) lines.push(`Holding: ${held.map((o) => `${o.symbol} ${o.left} (${o.r >= 0 ? "+" : ""}${o.r}R), stop ${money(o.stop)}, ${o.partial ? `TP2 on a close below ${o.ma20 != null ? money(o.ma20) : "the 20-day"}` : `TP1 ${money(o.tp1)}`}`).join("; ")}.`);
   const today = scan.events.filter((e) => e.kind !== "signal" && e.symbol);
   if (today.length) lines.push(`Today: ${today.map((e) => `${e.symbol} ${e.text}`).join("; ")}.`);
-  if (scan.watch.length) lines.push(`Watch: ${scan.watch.slice(0, 5).map((w) => `${w.symbol} over ${money(w.trigger)}`).join(", ")}.`);
-  lines.push(`Paper book: ${scan.open.length} open, risk ${scan.riskPct}% (Rs ${scan.riskRs.toLocaleString()}) a trade.`);
+  if (scan.watch.length) lines.push(`Watch: ${scan.watch.slice(0, 5).map((w) => `${w.symbol} over ${money(w.trigger)} on ${compact(w.volNeed)} shares`).join(", ")}.`);
+  lines.push(`Paper book: ${scan.open.length} open, risk ${scan.riskPct}% (Rs ${scan.riskRs.toLocaleString()}) a trade. ${appOrigin()}/swing-trades`);
   return [{ key: `swing:${scan.day}`, message: lines.join("\n") }];
 }
