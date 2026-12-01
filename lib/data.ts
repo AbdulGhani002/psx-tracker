@@ -1732,19 +1732,14 @@ async function _getDeploymentPlan(): Promise<DeploymentPlan> {
     equityValue: summary.totalValue,
     fundsValue,
     // The brokerage balance can fund an order again, now that it is walked in
-    // date order, floored at zero and has tax taken out of sale proceeds. It is
-    // still DERIVED, so where it leans on deposits nobody recorded the plan says
-    // so below rather than presenting it as counted money.
+    // date order, floored at zero and has tax taken out of sale proceeds. Buys
+    // past the cash are automatic deposits (the owner's rule, 1 Dec 2026), so
+    // they add nothing to it.
     brokerCash: cashSummary?.balance ?? 0,
     reservePct: (settings as any).mfCashReservePct ?? 5,
     unpriced,
   });
   const serverWarnings: string[] = [];
-  if (cashSummary && cashSummary.impliedDeposits > 0) {
-    serverWarnings.push(
-      `Rs ${Math.round(cashSummary.impliedDeposits).toLocaleString()} of the cash balance is assumed, not recorded: spending ran past the deposits in the ledger ${cashSummary.topUps.length} time(s), so a deposit is taken to have happened each time. Check it against a bank statement before sizing an order on it.`
-    );
-  }
   if (cashSummary && cashSummary.cgtWithheld > 0) {
     serverWarnings.push(
       `Rs ${Math.round(cashSummary.cgtWithheld).toLocaleString()} of capital gains tax is held back out of sale proceeds, so it is not offered here as money to deploy.`

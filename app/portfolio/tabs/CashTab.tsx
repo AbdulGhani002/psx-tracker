@@ -25,30 +25,41 @@ export async function CashTab() {
   const savingsValue = savings.reduce((s, a) => s + a.balance, 0);
   const weightedYield = fundValue > 0 ? funds.reduce((s, f) => s + (f.annualYieldPct ?? 0) * f.value, 0) / fundValue : 0;
   const fundTrades = funds.flatMap((f) => (f.trades ?? []).map((t) => ({ ...t, fund: f.name }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+  // Recorded entries and the automatic deposits (buys past the cash there was,
+  // the rest added that day), newest day first.
+  const dayOf = (d: unknown) => new Date(String(d)).toISOString().slice(0, 10);
+  const history = [
+    ...cash.topUps.map((t) => ({ key: `auto-${t.date}`, day: t.date, date: t.date, auto: true, type: "DEPOSIT" as const, amount: t.amount, notes: t.reason })),
+    ...entries.map((e) => ({ key: e._id, day: dayOf(e.date), date: e.date, auto: false, type: e.type, amount: e.amount, notes: e.notes })),
+  ].sort((a, b) => b.day.localeCompare(a.day));
+  const totalDeposits = cash.deposits + cash.impliedDeposits;
 
   return (
     <div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 stagger">
-        <StatCard label="Net deposits" value={fmtRs(cash.deposits - cash.withdrawals)} hint={cash.impliedDeposits > 0 ? `Plus ${fmtRs(cash.impliedDeposits)} the trades prove arrived` : undefined} />
-        <StatCard label="Total deposits" value={fmtRs(cash.deposits)} />
+        <StatCard label="Net deposits" value={fmtRs(totalDeposits - cash.withdrawals)} hint="Deposits less withdrawals" />
+        <StatCard label="Total deposits" value={fmtRs(totalDeposits)} hint={cash.impliedDeposits > 0 ? `${fmtRs(cash.impliedDeposits)} of it added automatically on ${cash.topUps.length} day${cash.topUps.length === 1 ? "" : "s"} the buys came to more than the cash` : undefined} />
         <StatCard label="Total withdrawals" value={fmtRs(cash.withdrawals)} />
-        <StatCard label="Brokerage balance" value={fmtRs(cash.balance)} tone={cash.balance < 0 ? "negative" : undefined} hint={cash.cgtWithheld > 0 ? `${fmtRs(cash.cgtWithheld)} of it is CGT held back` : `Deposits and sale proceeds less buys and withdrawals${cash.dividendsCollected > 0 ? `; dividends (${fmtRs(cash.dividendsCollected)}) go to your bank` : ""}`} />
+        <StatCard label="Brokerage balance" value={fmtRs(cash.balance)} tone={cash.balance < 0 ? "negative" : undefined} hint={cash.cgtWithheld > 0 ? `After ${fmtRs(cash.cgtWithheld)} of CGT taken out of your sales` :`Deposits and sale proceeds less buys and withdrawals${cash.dividendsCollected > 0 ? `; dividends (${fmtRs(cash.dividendsCollected)}) go to your bank` : ""}`} />
       </div>
 
       {cal && <CashCalendarCard cal={cal} />}
 
-      <Card className="mt-3" title="Cash history" eyebrow={`${entries.length} entries`} action={<CashForm />}>
-        {entries.length === 0 ? (
-          <div className="text-[12px] text-muted">No deposits or withdrawals recorded. The balance above then comes from the trades alone.</div>
+      <Card className="mt-3" title="Cash history" eyebrow={`${entries.length} recorded, ${cash.topUps.length} automatic`} action={<CashForm />}>
+        {history.length === 0 ? (
+          <div className="text-[12px] text-muted">No deposits or withdrawals yet.</div>
         ) : (
           <div className="overflow-x-auto -mx-2">
             <table className="table-zar">
               <thead><tr><th>Date</th><th>Type</th><th className="text-right">Amount (PKR)</th><th>Description</th></tr></thead>
               <tbody>
-                {entries.map((e) => (
-                  <tr key={e._id}>
+                {history.map((e) => (
+                  <tr key={e.key}>
                     <td className="mono-num text-muted">{fmtDate(e.date)}</td>
-                    <td><span className="pill" data-tone={e.type === "DEPOSIT" ? "positive" : "negative"}>{e.type === "DEPOSIT" ? "Deposit" : "Withdrawal"}</span></td>
+                    <td>
+                      <span className="pill" data-tone={e.type === "DEPOSIT" ? "positive" : "negative"}>{e.type === "DEPOSIT" ? "Deposit" : "Withdrawal"}</span>
+                      {e.auto && <span className="text-[11px] text-muted ml-1.5">automatic</span>}
+                    </td>
                     <td className="text-right mono-num font-medium" style={{ color: e.type === "DEPOSIT" ? "var(--positive)" : "var(--negative)" }}>{fmtSignedRs(e.type === "DEPOSIT" ? e.amount : -e.amount)}</td>
                     <td className="text-muted">{e.notes}</td>
                   </tr>
@@ -59,7 +70,7 @@ export async function CashTab() {
         )}
         {cash.topUps.length > 0 && (
           <p className="text-[12px] text-muted mt-3 leading-relaxed">
-            {cash.topUps.length} top-up{cash.topUps.length === 1 ? "" : "s"} the ledger never recorded but the trades prove arrived, {fmtRs(cash.impliedDeposits)} in all. Record them here to make the balance exact.
+            Buys use the cash there is first. Whatever they need beyond it is counted as money you added that day, so deposits always cover what you bought.
           </p>
         )}
       </Card>

@@ -29,7 +29,7 @@ const b = computeCashBalance([buy("2026-08-10", 4923.38)], []);
 ok("balance floors at zero", b.balance === 0, String(b.balance));
 ok("top-up equals the spend", b.impliedDeposits === 4923.38, String(b.impliedDeposits));
 ok("one top-up, dated at the buy", b.topUps.length === 1 && b.topUps[0].date === "2026-08-10");
-ok("top-up says why", b.topUps[0].reason.includes("not in the ledger"));
+ok("top-up says why", b.topUps[0].reason.startsWith("Automatic"));
 
 console.log("\nnever negative, however deep the shortfall");
 const c = computeCashBalance([buy("2026-08-02", 500), buy("2026-08-03", 700), buy("2026-08-04", 900)], [dep("2026-08-01", 100)]);
@@ -70,7 +70,7 @@ console.log("\ntotals stay reportable alongside the floor");
 const i = computeCashBalance([buy("2026-08-10", 4000)], [dep("2026-08-01", 1000)]);
 ok("gross spend still visible", i.spentOnBuys === 4000);
 ok("recorded deposits still visible", i.deposits === 1000);
-ok("the assumed 3000 is separate, not folded in", i.impliedDeposits === 3000 && i.balance === 0);
+ok("the automatic 3000 is kept apart from the recorded deposits", i.impliedDeposits === 3000 && i.balance === 0);
 
 // --- CGT held back out of sale proceeds --------------------------------------
 // Tax is 15% of the REALISED GAIN, matched FIFO — never 15% of the proceeds,
@@ -131,6 +131,28 @@ const t8 = computeCashBalance(
 ok("the 300 gap is implied, not borrowed", Math.abs(t8.topUps[t8.topUps.length - 1].amount - 300) < 0.01, JSON.stringify(t8.topUps));
 ok("implied total is the opening buy plus that gap", Math.abs(t8.impliedDeposits - 10300) < 0.01, String(t8.impliedDeposits));
 ok("balance still floors at zero", t8.balance === 0, String(t8.balance));
+
+console.log("\nthe owner's rule (1 Dec 2026): cash first, the rest is a deposit that day");
+const u1 = computeCashBalance([buy("2026-11-30", 400000)], [dep("2026-11-28", 200000)]);
+ok("200k of cash, 400k of buys: 200k added automatically", u1.impliedDeposits === 200000 && u1.balance === 0 && u1.topUps[0].date === "2026-11-30", JSON.stringify(u1.topUps));
+const u2 = computeCashBalance([buy("2026-11-17", 180000), buy("2026-11-17", 150000), buy("2026-11-18", 5000)], []);
+ok("two shortfalls the same day are one automatic deposit", u2.topUps.length === 2 && u2.topUps[0].amount === 330000 && u2.topUps[1].amount === 5000, JSON.stringify(u2.topUps));
+const u3 = computeCashBalance([buy("2026-12-01", 42269), buy("2026-12-01", 58086)], [dep("2026-12-01T16:42:36Z", 200000)]);
+ok("a deposit stamped after the day's buys leaves it all as cash", u3.balance === 200000 && u3.impliedDeposits === 100355, `${u3.balance} / ${u3.impliedDeposits}`);
+
+console.log("\nfrom 1 Dec 2026, a day's entries typed that day go in the order typed");
+const typedBuy = (date: string, netAmount: number, createdAt: string) => ({ type: "BUY", date, netAmount, createdAt } as never);
+const typedDep = (date: string, amount: number, createdAt: string) => ({ type: "DEPOSIT" as const, date, amount, createdAt });
+const v1 = computeCashBalance([typedBuy("2026-12-01", 42269, "2026-12-01T05:10:00Z"), typedBuy("2026-12-01", 58086, "2026-12-01T07:47:00Z")], [typedDep("2026-12-01", 200000, "2026-12-01T16:42:36Z")]);
+ok("1 Dec: buys typed first, the 200k typed that evening stays as cash", v1.balance === 200000 && v1.impliedDeposits === 100355 && v1.topUps.length === 1, `${v1.balance} / ${JSON.stringify(v1.topUps)}`);
+const v2 = computeCashBalance([typedBuy("2026-12-02", 100000, "2026-12-02T06:00:00Z")], [typedDep("2026-12-02", 200000, "2026-12-02T04:00:00Z")]);
+ok("a deposit typed before the buys funds them", v2.balance === 100000 && v2.impliedDeposits === 0, `${v2.balance} / ${v2.impliedDeposits}`);
+const v3 = computeCashBalance([typedBuy("2026-12-02", 100000, "2026-12-02T06:00:00Z")], [typedDep("2026-12-02", 200000, "2026-12-04T10:00:00Z")]);
+ok("a deposit typed days later for that day still funds its buys", v3.balance === 100000 && v3.impliedDeposits === 0, `${v3.balance} / ${v3.impliedDeposits}`);
+const v4 = computeCashBalance([typedBuy("2026-11-18", 600000, "2026-11-18T05:00:00Z")], [typedDep("2026-11-18", 600000, "2026-11-18T13:19:34Z")]);
+ok("before 1 Dec the old order stands: credits first", v4.balance === 0 && v4.impliedDeposits === 0, `${v4.balance} / ${v4.impliedDeposits}`);
+const v5 = computeCashBalance([typedBuy("2026-12-03", 50000, "2026-12-03T06:00:00Z")], [typedDep("2026-12-03", 50000, "2026-12-03T19:30:00Z")]);
+ok("typed after midnight in Karachi it is the next day's entry, so it funds the day as before", v5.impliedDeposits === 0 && v5.balance === 0, `${v5.balance} / ${v5.impliedDeposits}`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

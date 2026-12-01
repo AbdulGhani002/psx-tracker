@@ -10,7 +10,8 @@ export type CashSummary = {
   dividendsCollected: number;
   proceedsFromSells: number;
   spentOnBuys: number;
-  // Money the ledger never recorded but the trades prove arrived. See below.
+  // Money the ledger never recorded but the trades prove arrived: automatic
+  // deposits, one a day. `deposits` is the recorded ones only. See below.
   impliedDeposits: number;
   topUps: ImpliedTopUp[];
   // CGT held back out of sale proceeds so it is never planned as spendable.
@@ -52,7 +53,10 @@ function cgtBySellDate(transactions: Transaction[], ratePct: number): Map<string
   return out;
 }
 
-type CashEntryLike = { type: "DEPOSIT" | "WITHDRAWAL"; amount: number; date?: unknown };
+type CashEntryLike = { type: "DEPOSIT" | "WITHDRAWAL"; amount: number; date?: unknown; createdAt?: unknown };
+
+const TYPED_ORDER_FROM = Date.parse("2026-12-01T00:00:00Z");
+const PK_OFFSET_MS = 5 * 3600_000;
 
 function timeOf(d: unknown): number {
   if (d instanceof Date) return d.getTime();
@@ -63,6 +67,15 @@ function timeOf(d: unknown): number {
 function isoOf(d: unknown): string {
   const t = timeOf(d);
   return t ? new Date(t).toISOString().slice(0, 10) : "";
+}
+
+// Where an entry sits within its day: typed on its own day since the rule
+// began, at the time it was typed; otherwise credits at the start and debits
+// at the end, as before.
+function placeInDay(date: unknown, createdAt: unknown, credit: boolean): number {
+  const made = timeOf(createdAt);
+  const live = made >= TYPED_ORDER_FROM && new Date(made + PK_OFFSET_MS).toISOString().slice(0, 10) === isoOf(date);
+  return live ? made : credit ? -Infinity : Infinity;
 }
 
 // Cash is implied from the book: deposits + sells - buys - withdrawals.
@@ -81,13 +94,17 @@ function isoOf(d: unknown): string {
 //
 // So the walk runs in date order and, the moment it would dip below zero, books
 // an implied top-up for exactly the shortfall. Cash can rest at zero; it can
-// never be negative. Each top-up is kept with its date and reason rather than
-// folded into the total, because "we assumed money arrived here" is a claim the
-// owner has to be able to see and check against a bank statement.
+// never be negative. Since 1 Dec 2026, on the owner's rule, these are deposits:
+// buys use the cash there is first and the rest is money added that day. One
+// automatic deposit a day, kept apart from the recorded ones so the Cash tab
+// can show which is which.
 //
 // Same-day ordering puts credits before debits: funding a purchase on the day
 // you make it is the ordinary case, and assuming otherwise invents a top-up that
-// the very next row cancels.
+// the very next row cancels. From 1 Dec 2026 entries made on their own day go
+// in the order they were typed: the owner's 200,000 typed that evening came in
+// after the day's buys, and the cash was 200,000, not what was left of it.
+// Back-dated entries, and all before that day, keep credits first.
 export function computeCashBalance(
   transactions: Transaction[],
   cashEntries: CashEntryLike[],
@@ -112,7 +129,7 @@ export function computeCashBalance(
     soldSharesByKey.set(key, (soldSharesByKey.get(key) ?? 0) + Math.abs(Number(t.shares) || 0));
   }
 
-  type Event = { t: number; credit: boolean; delta: number; date: string };
+  type Event = { t: number; k: number; credit: boolean; delta: number; date: string };
   const events: Event[] = [];
 
   for (const e of cashEntries) {
@@ -120,7 +137,7 @@ export function computeCashBalance(
     const credit = e.type === "DEPOSIT";
     if (credit) deposits += amount;
     else withdrawals += amount;
-    events.push({ t: timeOf(e.date), credit, delta: credit ? amount : -amount, date: isoOf(e.date) });
+    events.push({ t: timeOf(e.date), k: placeInDay(e.date, e.createdAt, credit), credit, delta: credit ? amount : -amount, date: isoOf(e.date) });
   }
 
   for (const tx of transactions) {
@@ -147,10 +164,11 @@ export function computeCashBalance(
     } else {
       continue; // BONUS and SPLIT move shares, not money
     }
-    events.push({ t: timeOf((tx as { date?: unknown }).date), credit: delta > 0, delta, date: isoOf((tx as { date?: unknown }).date) });
+    const when = (tx as { date?: unknown }).date;
+    events.push({ t: timeOf(when), k: placeInDay(when, (tx as { createdAt?: unknown }).createdAt, delta > 0), credit: delta > 0, delta, date: isoOf(when) });
   }
 
-  events.sort((a, b) => a.t - b.t || Number(b.credit) - Number(a.credit));
+  events.sort((a, b) => a.t - b.t || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0) || Number(b.credit) - Number(a.credit));
 
   let balance = 0;
   let impliedDeposits = 0;
@@ -160,11 +178,9 @@ export function computeCashBalance(
     if (balance < -0.005) {
       const short = -balance;
       impliedDeposits += short;
-      topUps.push({
-        date: e.date,
-        amount: Number(short.toFixed(2)),
-        reason: "spend exceeded recorded cash — deposit not in the ledger",
-      });
+      const last = topUps[topUps.length - 1];
+      if (last && last.date === e.date) last.amount = Number((last.amount + short).toFixed(2));
+      else topUps.push({ date: e.date, amount: Number(short.toFixed(2)), reason: "Automatic: the day's buys came to more than the cash" });
       balance = 0;
     }
   }

@@ -1,7 +1,7 @@
 // Single source of truth for the app version + changelog.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release.
 
-export const APP_VERSION = "11.39.0";
+export const APP_VERSION = "11.40.0";
 
 export const BUILD_DATE =
   process.env.NEXT_PUBLIC_BUILD_DATE ?? "";
@@ -17,6 +17,15 @@ export type ChangelogEntry = {
 
 // Reverse-chronological. Newest first.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "11.40.0",
+    date: "2026-12-01",
+    title: "Deposits that match what you bought",
+    changes: [
+      "Buys use the cash there is first, and whatever they need beyond it counts as money you added that day. These automatic deposits are now in Total and Net deposits and in the cash history, one per day.",
+      "From 1 Dec, the entries you type on their own day count in the order you typed them. A deposit typed after the day's buys came in after them, so your Rs 200,000 shows as Rs 200,000 cash.",
+    ],
+  },
   {
     version: "11.39.0",
     date: "2026-11-27",
