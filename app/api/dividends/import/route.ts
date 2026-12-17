@@ -24,7 +24,7 @@ const itemSchema = z.object({
   dividendType: z.string().nullable().optional(),
 });
 
-const bodySchema = z.object({ items: z.array(itemSchema) });
+const bodySchema = z.object({ items: z.array(itemSchema).max(2000) });
 
 async function recompute(symbol: string) {
   const txs = await TransactionModel.find({ userId: await uid(), symbol, deletedAt: null }).sort({ date: 1, createdAt: 1 }).lean();

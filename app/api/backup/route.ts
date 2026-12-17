@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { uid } from "@/lib/auth/uid";
 import { exportBackup, faultsIn, restoreBackup } from "@/lib/backup";
+import { rowsIn, type Row } from "@/lib/calculations/backup";
 
 export const dynamic = "force-dynamic";
-
-const MAX_RESTORE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 // GET /api/backup: everything in the account, in one JSON file (lib/backup).
 export async function GET() {
@@ -24,7 +23,7 @@ export async function GET() {
 const restoreSchema = z.object({
   mode: z.enum(["replace", "merge"]).default("replace"),
   confirm: z.string().optional(),
-  collections: z.record(z.array(z.record(z.any()))),
+  collections: z.custom<Record<string, Row[]>>((v) => rowsIn(v) !== null, "This is not a backup file from this app."),
 });
 
 // POST /api/backup: load a backup file. "replace" clears what is there and
@@ -34,7 +33,6 @@ const restoreSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const raw = await req.text();
-    if (raw.length > MAX_RESTORE_BYTES) return NextResponse.json({ error: "file_too_large" }, { status: 413 });
     let body: unknown;
     try {
       body = JSON.parse(raw);
@@ -50,7 +48,7 @@ export async function POST(req: NextRequest) {
     const { ok, report } = await restoreBackup(await uid(), parsed.collections, parsed.mode);
     return NextResponse.json({ ok, mode: parsed.mode, report });
   } catch (err) {
-    if (err instanceof z.ZodError) return NextResponse.json({ error: "invalid", issues: err.issues }, { status: 400 });
+    if (err instanceof z.ZodError) return NextResponse.json({ error: "invalid", issues: err.issues.map((i) => i.message) }, { status: 400 });
     return NextResponse.json({ error: "failed", detail: String(err) }, { status: 500 });
   }
 }

@@ -15,6 +15,20 @@ const named = (r: Row, rule: Rule): string | null => {
   return v == null || v === "" ? null : String(v).toLowerCase();
 };
 
+const plain = (v: unknown): v is Row => !!v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
+
+// A file's collections, when that is what it holds: lists of rows, and no more
+// rows than an account could have. Stops at the first thing that is not one.
+const MOST_ROWS = 100_000;
+export function rowsIn(v: unknown): Record<string, Row[]> | null {
+  if (!plain(v)) return null;
+  let n = 0;
+  for (const rows of Object.values(v)) {
+    if (!Array.isArray(rows) || (n += rows.length) > MOST_ROWS || !rows.every(plain)) return null;
+  }
+  return v as Record<string, Row[]>;
+}
+
 // What makes a file unfit to load, found before anything is written.
 export function faults(rule: Rule, rows: Row[]): string[] {
   const out: string[] = [];
@@ -59,7 +73,6 @@ export function claimed(row: Row, userId: string, portfolios: Map<string, string
 
 // The row as its schema reads it, with ids and dates real again, less what the
 // schema adds: a field the file does not have stays missing.
-const plain = (v: unknown): v is Row => !!v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
 export function sameShape(read: unknown, row: unknown): unknown {
   if (Array.isArray(read) && Array.isArray(row)) return read.map((x, i) => sameShape(x, row[i]));
   if (plain(read) && plain(row)) return Object.fromEntries(Object.entries(read).filter(([k]) => k in row).map(([k, x]) => [k, sameShape(x, row[k])]));

@@ -21,7 +21,7 @@ const postSchema = z.object({
   falsifier: z.string().min(10, "What would prove this decision wrong? Be falsifiable."),
   expectedOutcome: z.string().default(""),
   reviewDate: z.string().default(""),
-  firedTriggers: z.array(z.string()).default([]), // client hint; merged with server-evaluated
+  firedTriggers: z.array(z.string()).max(50).default([]), // client hint; merged with server-evaluated
   weightAfterPct: z.number().min(0).max(100).optional(),
   correctsId: z.string().default(""),
   acknowledgeGuards: z.boolean().default(false),

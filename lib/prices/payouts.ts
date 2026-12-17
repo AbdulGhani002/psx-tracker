@@ -10,6 +10,7 @@
 // (B)=Bonus, (R)=Right. We keep cash dividends for income forecasting.
 
 import { dpsFetch } from "@/lib/prices/dps";
+import { withLetterRows, type StoredPayout } from "@/lib/calculations/payout-letter";
 
 const URL = "https://dps.psx.com.pk/payouts";
 
@@ -89,6 +90,13 @@ export function parsePayouts(html: string): PsxPayout[] {
     });
   }
   return out;
+}
+
+// The list as a company's record keeps it, beside the dividends read from
+// letters that it does not show yet.
+export function savedPayouts(list: PsxPayout[], kept: StoredPayout[] | undefined): StoredPayout[] {
+  const rows = list.map((p) => ({ date: p.announceDate ?? p.bookClosureStart, bookClosure: p.bookClosureStart, pctOfFace: p.pctOfFace, cycle: p.cycle, payoutType: p.payoutType }));
+  return withLetterRows(rows, kept ?? []);
 }
 
 export async function fetchPayouts(symbol: string): Promise<PsxPayout[] | null> {

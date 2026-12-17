@@ -1,7 +1,7 @@
 // Single source of truth for the app version + changelog.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release.
 
-export const APP_VERSION = "11.41.0";
+export const APP_VERSION = "11.41.1";
 
 export const BUILD_DATE =
   process.env.NEXT_PUBLIC_BUILD_DATE ?? "";
@@ -17,6 +17,17 @@ export type ChangelogEntry = {
 
 // Reverse-chronological. Newest first.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "11.41.1",
+    date: "2026-12-17",
+    title: "Four fixes",
+    changes: [
+      "Fixed: the weekly update dropped the oldest year of results for the shares you hold. Every year read is now kept.",
+      "Fixed: about once a week AHCL's page could wait half a minute for the exchange. It now opens with the figures already kept.",
+      "Fixed: one oversized request could stop the app. A request may now be 1 MB, and a PDF, a CSV or a backup file 10 MB.",
+      "Settings says so plainly when the file you load is not a backup of this app.",
+    ],
+  },
   {
     version: "11.41.0",
     date: "2026-12-17",

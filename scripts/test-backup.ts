@@ -1,7 +1,7 @@
 // Checks for loading a backup back, and for the reminder about the copies
 // (lib/calculations/backup).
 //   npx tsx scripts/test-backup.ts
-import { claimed, copiesLate, faults, sameShape, standIns, type Row } from "../lib/calculations/backup";
+import { claimed, copiesLate, faults, rowsIn, sameShape, standIns, type Row } from "../lib/calculations/backup";
 import { HoldingModel } from "../lib/models/Holding";
 
 let passed = 0, failed = 0;
@@ -18,6 +18,15 @@ const pairs = (m: Map<string, string>) => [...m];
 const holding = { name: "Holding", unique: "symbol" };
 const settings = { name: "AppSettings", one: true };
 const trades = { name: "CashEntry" };
+
+// --- what is a backup file at all
+const isFile = (v: unknown) => rowsIn(v) !== null;
+eq("a backup file", isFile({ Holding: [{ symbol: "AAA" }], CashEntry: [] }), true);
+eq("nothing in it", isFile({}), true);
+eq("no file", [undefined, null, "x", 5, [], [[]]].map(isFile), [false, false, false, false, false, false]);
+eq("a collection that is no list", isFile({ Holding: { symbol: "AAA" } }), false);
+eq("a row that is no row", [{ Holding: [{}, 0] }, { Holding: [null] }, { Holding: [[]] }, { Holding: [{}], CashEntry: ["x"] }].map(isFile), [false, false, false, false]);
+eq("more rows than an account has", [isFile({ AlertLog: Array(100_000).fill({}) }), isFile({ AlertLog: Array(60_000).fill({}), Transaction: Array(40_001).fill({}) })], [true, false]);
 
 // --- a file that cannot load
 eq("a sound file", faults(holding, [{ _id: "1", symbol: "AAA" }, { _id: "2", symbol: "BBB" }]), []);

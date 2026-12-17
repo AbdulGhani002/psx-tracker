@@ -1,10 +1,10 @@
 import "server-only";
 import { connectDb } from "@/lib/db";
 import { HoldingModel, FundamentalModel, BuyListModel } from "@/lib/models";
-import { fetchCompanyPage, parseFinancials, parseQuarters } from "@/lib/prices/fundamentals";
+import { fetchCompanyPage, mergeAnnual, parseFinancials, parseQuarters } from "@/lib/prices/fundamentals";
 import { mergeResults } from "@/lib/calculations/results";
 import { parseFilings } from "@/lib/prices/filings";
-import { fetchPayouts } from "@/lib/prices/payouts";
+import { fetchPayouts, savedPayouts } from "@/lib/prices/payouts";
 import { fetchBalanceSheet, FILED_REPORT } from "@/lib/prices/balance-sheet";
 import { kse100Symbols } from "@/lib/quant/universe";
 import { refreshQualityInputs } from "@/lib/fundamentals/board";
@@ -46,10 +46,7 @@ export async function readCompany(s: string, o: { lite?: boolean; reread?: boole
     const fund = parseFinancials(html, s);
     const payouts = o.lite ? null : await fetchPayouts(s).catch(() => null);
     const prev: any = await FundamentalModel.findOne({ symbol: s }).lean();
-    const byYear = new Map<number, any>();
-    for (const r of prev?.annual ?? []) byYear.set(r.fiscalYear, r);
-    for (const r of fund?.annual ?? []) if (r.eps != null || r.profitAfterTax != null) byYear.set(r.fiscalYear, r);
-    const annual = [...byYear.values()].sort((a, b) => b.fiscalYear - a.fiscalYear);
+    const annual = mergeAnnual(prev?.annual, fund?.annual);
     const yearEnd = fund?.fiscalYearEndMonth ?? prev?.fiscalYearEndMonth ?? null;
     const periods = [...parseQuarters(html), ...(fund?.annual ?? []).map((r) => ({ fiscalYear: r.fiscalYear, quarter: 4, profit: r.profitAfterTax, eps: r.eps, sales: r.revenue }))];
 
@@ -76,9 +73,7 @@ export async function readCompany(s: string, o: { lite?: boolean; reread?: boole
             ...(payouts != null ? { fetchedAt: new Date() } : {}),
           }
         : {}),
-      ...(payouts != null
-        ? { payouts: payouts.map((p) => ({ date: p.announceDate ?? p.bookClosureStart, bookClosure: p.bookClosureStart, pctOfFace: p.pctOfFace, cycle: p.cycle, payoutType: p.payoutType })) }
-        : {}),
+      ...(payouts != null ? { payouts: savedPayouts(payouts, prev?.payouts) } : {}),
     };
 
     const reports = parseFilings(html, s)

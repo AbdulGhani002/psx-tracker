@@ -4,7 +4,7 @@
 // The page is PTL's (GET dps.psx.com.pk/company/PTL) saved on 2 Oct 2026. The
 // letters are made up around figures the exchange lists.
 import { readFileSync } from "node:fs";
-import { parseQuarters } from "../lib/prices/fundamentals";
+import { mergeAnnual, parseQuarters } from "../lib/prices/fundamentals";
 import { letterResult, mergeResults, periodEnd, periodOf, periodsBefore, printsLastYear, profitLine, resultMessage, rupees, trailingEps, type Result } from "../lib/calculations/results";
 
 let passed = 0, failed = 0;
@@ -25,6 +25,13 @@ const q1 = quarters.find((q) => q.fiscalYear === 2026 && q.quarter === 1)!;
 eq("profit in thousands, and the EPS", [q1.profit, q1.eps], [285902, 1.68]);
 check("sales come along", (q1.sales ?? 0) > q1.profit!, String(q1.sales));
 eq("a page without the table has none", parseQuarters("<html><body>nothing</body></html>"), []);
+
+// --- the years beside it
+const y = (fiscalYear: number, eps: number | null) => ({ fiscalYear, eps, profitAfterTax: eps, netMarginPct: null, revenue: null });
+const short = (rows: Array<{ fiscalYear: number; eps: number | null }>) => rows.map((a) => [a.fiscalYear, a.eps]);
+eq("a year the page drops stays, a restated one is replaced", short(mergeAnnual([y(2025, 5), y(2024, 4), y(2023, 3), y(2022, 2)], [y(2026, 6), y(2025, 5.1), y(2024, 4), y(2023, 3)])), [[2026, 6], [2025, 5.1], [2024, 4], [2023, 3], [2022, 2]]);
+eq("a year without figures yet changes nothing", short(mergeAnnual([y(2025, 5)], [y(2026, null), y(2025, null)])), [[2025, 5]]);
+eq("a first reading, and a page without the table", [short(mergeAnnual(undefined, [y(2024, 4), y(2025, 5)])), mergeAnnual([y(2025, 5)], undefined).length], [[[2025, 5], [2024, 4]], 1]);
 
 // --- the periods
 eq("a June year: first quarter", periodEnd({ fiscalYear: 2027, quarter: 1 }, 6), "2026-09-30");

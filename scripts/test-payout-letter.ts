@@ -8,6 +8,7 @@
 //   npx tsx scripts/test-payout-letter.ts
 
 import { isDividendLetter, mergeLetterPayout, normalizeLetter, parseLetterDate, parsePayoutLetter, withLetterRows } from "../lib/calculations/payout-letter";
+import { savedPayouts } from "../lib/prices/payouts";
 
 let pass = 0, fail = 0;
 function check(name: string, cond: boolean, got?: unknown) {
@@ -123,6 +124,13 @@ const kept = [
 ];
 const merged = withLetterRows(board, kept);
 check("the list back: a letter's dividend it lacks stays, one it shows goes", merged.length === 3 && merged[2].bookClosure === "2026-10-21" && !merged.some((p) => p.bookClosure === null), merged.map((p) => p.bookClosure));
+const listed = [
+  { pctOfFace: 100, cycle: "F", payoutType: "cash" as const, announceDate: "2025-09-23", bookClosureStart: "2025-10-17" },
+  { pctOfFace: 80, cycle: "i", payoutType: "cash" as const, announceDate: null, bookClosureStart: "2026-08-19" },
+];
+const saved = savedPayouts(listed, kept);
+check("as it is saved: dated by the book closure when the list gives no date", saved.length === 3 && saved[0].date === "2025-09-23" && saved[1].date === "2026-08-19" && saved[2].source === "letter", saved);
+check("a company with nothing kept yet", savedPayouts(listed, undefined).length === 2);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

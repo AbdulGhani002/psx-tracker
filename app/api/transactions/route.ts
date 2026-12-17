@@ -45,7 +45,7 @@ const txSchema = z.object({
       rebuy: z
         .object({
           maxPrice: z.number().min(0).default(0),
-          requiredConditions: z.array(z.string()).default([]),
+          requiredConditions: z.array(z.string()).max(20).default([]),
           reviewOn: z.string().default(""),
         })
         .optional(),

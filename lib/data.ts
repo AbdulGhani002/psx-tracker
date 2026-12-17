@@ -6,8 +6,8 @@ import { portfolioFilter } from "@/lib/portfolios";
 import { knownHoldingCompany } from "./holding-companies";
 import { PmexAccountModel, HoldingModel, TransactionModel, CashEntryModel, SbpRateModel, MutualFundModel, SavingsAccountModel, AppSettingsModel, CommodityTradeModel, FundamentalModel, FeedSnapshotModel, UserModel, FixedIncomeModel, RateSnapshotModel, DEFAULT_SETTINGS, type Holding, type Transaction } from "./models";
 import { valueFixedIncome, fixedIncomeEvents, type FixedIncomeValue } from "./fixed-income/value";
-import { fetchFundamentals } from "./prices/fundamentals";
-import { fetchPayouts } from "./prices/payouts";
+import { fetchFundamentals, mergeAnnual } from "./prices/fundamentals";
+import { fetchPayouts, savedPayouts } from "./prices/payouts";
 import type { FundamentalsInput } from "./calculations/dividend-forecast";
 import { SBP_POLICY_RATE_DEFAULTS, policyRateOn, withNewerSteps, type RateStep } from "./timeseries/sbp-rate";
 import { fetchSbpRatesDetailed, corridorAgrees, tbill12mPct, type SbpRates } from "./feeds/sbp";
@@ -29,7 +29,6 @@ import { getPriceFreshness } from "./prices";
 import { planDeployment, type DeployCandidate, type DeployPlan } from "./calculations/deploy-plan";
 import { summarisePortfolio, computeCashBalance, summarisePmexAccount, type PortfolioSummary, type CashSummary, type PmexAccountSummary, type PmexMovement } from "./calculations";
 import { forecastDividends, type DividendForecast } from "./calculations/dividend-forecast";
-import { withLetterRows } from "./calculations/payout-letter";
 import { computeSotp, deriveSharesOutstanding, type SotpResult } from "./calculations/sotp";
 import { recentBars } from "./timeseries/eod-cache";
 import type { EodBar } from "./timeseries/psx-eod";
@@ -125,10 +124,26 @@ async function _getPortfolioSummary(): Promise<PortfolioSummary> {
 }
 
 const FUNDAMENTALS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // refresh weekly
+const payoutsAsked = new Set<string>();
 
-// Cached company fundamentals, refreshing any that are missing or stale. Never
-// throws — a symbol PSX can't serve is simply absent from the map, and the
-// forecast falls back to history for it.
+// Payouts stand in the exchange's queue, seconds for each name, so no page
+// waits for them: they are saved for the next one.
+function askPayouts(symbol: string): void {
+  if (payoutsAsked.has(symbol)) return;
+  payoutsAsked.add(symbol);
+  fetchPayouts(symbol)
+    .then(async (list) => {
+      if (!list) return;
+      const prev: any = await FundamentalModel.findOne({ symbol }, { payouts: 1 }).lean();
+      await FundamentalModel.updateOne({ symbol }, { $set: { payouts: savedPayouts(list, prev?.payouts), fetchedAt: new Date() } }, { upsert: true });
+    })
+    .catch(() => {})
+    .finally(() => payoutsAsked.delete(symbol));
+}
+
+// Cached company fundamentals, refreshing any that are missing or stale from
+// the copy of the company's page kept. Never throws — a symbol PSX can't serve
+// is simply absent from the map, and the forecast falls back to history for it.
 export async function getFundamentals(symbols: string[]): Promise<Record<string, FundamentalsInput>> {
   const out: Record<string, FundamentalsInput> = {};
   if (symbols.length === 0 || !(await tryConnect())) return out;
@@ -146,35 +161,33 @@ export async function getFundamentals(symbols: string[]): Promise<Record<string,
   if (stale.length) {
     await Promise.all(
       stale.map(async (s) => {
-        // Financials (EPS) and payouts come from two PSX endpoints; fetch both.
-        const [fresh, payouts] = await Promise.all([fetchFundamentals(s), fetchPayouts(s)]);
-        if (!fresh && !payouts) return;
-        const prev: any = bySym.get(s);
-        const doc = await FundamentalModel.findOneAndUpdate(
-          { symbol: s },
-          {
-            symbol: s,
-            faceValue: fresh?.faceValue ?? prev?.faceValue ?? 10,
-            sector: fresh?.sector || prev?.sector || "",
-            annual: fresh?.annual ?? prev?.annual ?? [],
-            latestEps: fresh?.latestEps ?? prev?.latestEps ?? null,
-            epsGrowthPct: fresh?.epsGrowthPct ?? prev?.epsGrowthPct ?? null,
-            latestNetMarginPct: fresh?.latestNetMarginPct ?? prev?.latestNetMarginPct ?? null,
-            marginTrendPct: fresh?.marginTrendPct ?? prev?.marginTrendPct ?? null,
-            revenueGrowthPct: fresh?.revenueGrowthPct ?? prev?.revenueGrowthPct ?? null,
-            peTtm: fresh?.peTtm ?? prev?.peTtm ?? null,
-            pegTtm: fresh?.pegTtm ?? prev?.pegTtm ?? null,
-            sharesOutstanding: fresh?.sharesOutstanding ?? prev?.sharesOutstanding ?? null,
-            marketCapThousands: fresh?.marketCapThousands ?? prev?.marketCapThousands ?? null,
-            payouts: payouts != null
-              ? withLetterRows(payouts.map((p) => ({ date: p.announceDate ?? p.bookClosureStart, bookClosure: p.bookClosureStart, pctOfFace: p.pctOfFace, cycle: p.cycle, payoutType: p.payoutType })), prev?.payouts ?? [])
-              : prev?.payouts ?? [],
-            source: fresh?.source ?? "psx-dps",
-            fetchedAt: new Date(),
-          },
-          { upsert: true, new: true }
-        ).lean();
-        if (doc) bySym.set(s, doc);
+        const fresh = await fetchFundamentals(s);
+        if (fresh) {
+          const prev: any = bySym.get(s);
+          const doc = await FundamentalModel.findOneAndUpdate(
+            { symbol: s },
+            {
+              symbol: s,
+              faceValue: fresh.faceValue ?? prev?.faceValue ?? 10,
+              sector: fresh.sector || prev?.sector || "",
+              annual: mergeAnnual(prev?.annual, fresh.annual),
+              latestEps: fresh.latestEps ?? prev?.latestEps ?? null,
+              epsGrowthPct: fresh.epsGrowthPct ?? prev?.epsGrowthPct ?? null,
+              latestNetMarginPct: fresh.latestNetMarginPct ?? prev?.latestNetMarginPct ?? null,
+              marginTrendPct: fresh.marginTrendPct ?? prev?.marginTrendPct ?? null,
+              revenueGrowthPct: fresh.revenueGrowthPct ?? prev?.revenueGrowthPct ?? null,
+              peTtm: fresh.peTtm ?? prev?.peTtm ?? null,
+              pegTtm: fresh.pegTtm ?? prev?.pegTtm ?? null,
+              sharesOutstanding: fresh.sharesOutstanding ?? prev?.sharesOutstanding ?? null,
+              marketCapThousands: fresh.marketCapThousands ?? prev?.marketCapThousands ?? null,
+              source: fresh.source,
+              fetchedAt: new Date(),
+            },
+            { upsert: true, new: true }
+          ).lean();
+          if (doc) bySym.set(s, doc);
+        }
+        askPayouts(s);
       })
     );
   }

@@ -95,6 +95,8 @@ async function closedAddresses(): Promise<Record<string, string>> {
   return closed!;
 }
 
+const isClosed = async (path: string) => Date.parse((await closedAddresses())[path] ?? "") > Date.now();
+
 async function closeAddress(path: string): Promise<void> {
   const list = await closedAddresses();
   list[path] = new Date(Date.now() + between(CLOSED_MS)).toISOString();
@@ -179,10 +181,7 @@ export async function dpsFetch(url: string, init: RequestInit = {}, o: { relay?:
     if (route === "kept") await wish(path);
     return new Response("", { status: 503 });
   }
-  if (method !== "GET") {
-    const until = (await closedAddresses())[path];
-    if (until && Date.now() < Date.parse(until)) return new Response("", { status: 403 });
-  }
+  if (method !== "GET" && (await isClosed(path))) return new Response("", { status: 403 });
   const relayed = async (): Promise<Response | null> => {
     if (o.relay === false || method !== "GET") return null;
     const html = await relayedPage(path);
@@ -208,6 +207,8 @@ export async function dpsFetch(url: string, init: RequestInit = {}, o: { relay?:
 function direct(full: string, path: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
   const isPost = (init.method ?? "GET").toUpperCase() !== "GET";
   const run = chain.then(async () => {
+    // Refused while this one stood in the queue.
+    if (isPost && (await isClosed(path))) return new Response("", { status: 403 });
     const wait = lastAt + between(GAP_MS) - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (Date.now() < restUntil) throw new DpsRefused(restUntil);

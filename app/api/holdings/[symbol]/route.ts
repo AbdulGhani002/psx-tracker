@@ -32,7 +32,7 @@ const patchSchema = z.object({
   convictionScore: z.number().min(0).max(25).optional(),
   goalTag: z.string().optional(),
   thesis: z.string().optional(),
-  trackedMetrics: z.array(metricSchema).optional(),
+  trackedMetrics: z.array(metricSchema).max(50).optional(),
   modelAssumptions: z
     .object({
       mode: z.enum(["eps", "nav"]).optional(),

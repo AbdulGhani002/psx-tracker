@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySession, SESSION_COOKIE } from "@/lib/auth/session";
+import { refuseBody } from "@/lib/body-limit";
 
 // Constant-time string compare to defang timing attacks on credential check.
 function safeEqual(a: string, b: string): boolean {
@@ -54,6 +55,9 @@ function redirectTo(req: NextRequest, path: string): NextResponse {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  const refused = refuseBody(pathname, req.headers);
+  if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
 
   // Already signed in and opening the login page? Send them straight home.
   // Keyed only on a valid session cookie, so it works even in local dev where

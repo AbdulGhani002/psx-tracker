@@ -77,6 +77,9 @@ async function main() {
   await sleep(320);
   const later = await dpsFetch("/payouts", { method: "POST" }, { relay: false });
   check("after its time it is asked once more", later.ok && calls.length === asked + 2);
+  next = async () => new Response("no", { status: 403 });
+  const four = await Promise.all(["A", "B", "C", "D"].map((s) => dpsFetch("/payouts", { method: "POST", body: `symbol=${s}` }, { relay: false })));
+  check("four asked together: the first refusal answers the other three", four.every((r) => r.status === 403) && calls.length === asked + 3, calls.length - asked - 2);
 
   console.log("\n" + pass + " passed, " + fail + " failed");
   if (fail > 0) process.exit(1);

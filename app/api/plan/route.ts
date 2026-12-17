@@ -27,8 +27,8 @@ const manual = z.object({
 
 const patchSchema = z
   .object({
-    cashSources: z.array(cashSource).optional(),
-    regimeManual: z.array(manual).optional(),
+    cashSources: z.array(cashSource).max(100).optional(),
+    regimeManual: z.array(manual).max(10).optional(),
     weeklyReportEnabled: z.boolean().optional(),
     weeklyReportEmail: z.string().email().or(z.literal("")).optional(),
     journalEntry: z
@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
     const plan = await assemblePlan();
     return NextResponse.json({ plan });
   } catch (e) {
-    const msg = e instanceof z.ZodError ? e.errors.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ") : String(e);
+    const msg = e instanceof z.ZodError ? e.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ") : String(e);
     return NextResponse.json({ error: msg.slice(0, 400) }, { status: 400 });
   }
 }

@@ -160,6 +160,14 @@ export function parseFinancials(html: string, symbol: string): CompanyFundamenta
   };
 }
 
+// The page shows four years. The years read before stay beside them, so a
+// company's history grows.
+export function mergeAnnual(kept: AnnualFinancial[] | undefined, page: AnnualFinancial[] | undefined): AnnualFinancial[] {
+  const byYear = new Map((kept ?? []).map((r) => [r.fiscalYear, r]));
+  for (const r of page ?? []) if (r.eps != null || r.profitAfterTax != null) byYear.set(r.fiscalYear, r);
+  return [...byYear.values()].sort((a, b) => b.fiscalYear - a.fiscalYear);
+}
+
 // The Quarterly table beside it: "Q1 2027" is the first quarter of the year
 // that ends in 2027. Figures as the page has them (profit and sales in
 // thousands); the fourth quarter is never listed.
