@@ -1,7 +1,7 @@
 // Single source of truth for the app version + changelog.
 // Bump APP_VERSION and prepend a CHANGELOG entry on every release.
 
-export const APP_VERSION = "11.40.0";
+export const APP_VERSION = "11.41.0";
 
 export const BUILD_DATE =
   process.env.NEXT_PUBLIC_BUILD_DATE ?? "";
@@ -17,6 +17,23 @@ export type ChangelogEntry = {
 
 // Reverse-chronological. Newest first.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "11.41.0",
+    date: "2026-12-17",
+    title: "Trades by Telegram",
+    changes: [
+      "Send your bot a trade like MEBL 50 543.92, or the broker's cashbook PDF. It shows what it will add, and adds it when you tap Add. Undo works for two weeks.",
+      "New view in Analytics, Vs KSE-100: your gain in rupees beside the same money put in the index on the same days, month by month and share by share.",
+      "When a company you hold posts results, Telegram gets its profit and EPS against the same quarter last year.",
+      "Trade reminders quote your reason for the trade, and no longer the broker's paperwork.",
+      "The backup file in Settings has everything in your account. Your PC also takes a copy of the server's nightly backup each evening.",
+      "You can change your password in Settings, and a forgotten one is reset through your Telegram chat.",
+      "Pages open faster: a price lookup that took most of a second takes a few thousandths.",
+      "Fixed: What moved it on the home page, the trend lines on the holdings table and the 52-week range on a share's page had no new prices since October.",
+      "Fixed: the KMI screen said 0%, a share's index badges were missing and market breadth had stood still since September, when the exchange closed the page they used.",
+      "Fixed: the policy rate follows the State Bank's last decision. A month's rate you enter counts until the next one is read.",
+    ],
+  },
   {
     version: "11.40.0",
     date: "2026-12-01",

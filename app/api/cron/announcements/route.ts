@@ -6,6 +6,7 @@ import { runAsUser } from "@/lib/auth/current-user";
 import { getFeedSnapshot, saveFeedSnapshot } from "@/lib/data";
 import { scanBoard, scanCompanyPages, watchedSymbolsAll, backfillHeld, deliverDueForCurrentUser, nextBoardAt, nextPagesAt, shuffled, type BoardFile, type Delivery, type PagesScan } from "@/lib/announcements";
 import { readPayoutLetters } from "@/lib/payout-letters";
+import { readResultLetters } from "@/lib/results";
 
 // When the refused board and the company pages are next asked (ISO times).
 type Schedule = { boardAt?: string; pagesAt?: string };
@@ -22,11 +23,14 @@ export const maxDuration = 280;
 //   body: { dryRun?: boolean, sinceHours?: number (48), maxPages?: number (6),
 //           backfill?: boolean (also pull each held name's recent board, for history),
 //           scan?: boolean (false skips the board and only delivers what is stored),
-//           pages?: boolean (read the held companies' pages now), board?: boolean (ask the board now) }
+//           pages?: boolean (read the held companies' pages now), board?: boolean (ask the board now),
+//           resultsCheck?: number (only read the results letters of so many days again and set
+//           what they say beside the exchange's table; nothing is kept or sent) }
 export async function POST(req: Request) {
   if (!(await cronAuthorised())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   await connectDb();
   const body = await req.json().catch(() => ({} as any));
+  if (typeof body?.resultsCheck === "number") return NextResponse.json({ ok: true, checked: await readResultLetters({ check: true, sinceDays: body.resultsCheck, limit: 40 }) });
   const dryRun = body?.dryRun === true;
   const sinceHours = typeof body?.sinceHours === "number" && body.sinceHours > 0 ? body.sinceHours : 48;
   const report: Record<string, unknown> = {};
@@ -83,6 +87,14 @@ export async function POST(req: Request) {
       });
     } catch (e) {
       report.payoutLetters = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
+    }
+    // Profit and EPS from the results letters (lib/results.ts); the alerts
+    // job sends what they say.
+    try {
+      const results = await readResultLetters({ files });
+      if (results.length > 0) report.results = results;
+    } catch (e) {
+      report.results = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
     }
   }
 

@@ -17,6 +17,7 @@ import { getDecisionInbox, getSellDiscipline } from "@/lib/data-decisions";
 import { runAsUser } from "@/lib/auth/current-user";
 import { uid } from "@/lib/auth/uid";
 import { sendTelegram } from "@/lib/notify/telegram";
+import { ensureHook } from "@/lib/telegram/hook";
 import { getStrategy, getRatesPrefill } from "@/lib/strategy/data";
 import { kseStepMessage, maturityMessage } from "@/lib/strategy/alerts";
 import { buyListAlerts } from "@/lib/buy-list/data";
@@ -34,6 +35,8 @@ import { freshPolicyStep } from "@/lib/market-history";
 import { rolledMessage } from "@/lib/fixed-income/rollover";
 import { readAlerts } from "@/lib/prices/sweep";
 import { swingAlerts } from "@/lib/swing/data";
+import { resultAlerts } from "@/lib/results";
+import { backupAlerts } from "@/lib/backup";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -51,7 +54,7 @@ const LIST_KEYS = ["buy-zone", "rule", "rules", "index-week", "missed", "princip
 
 function wanted(key: string, s: any): boolean {
   const prefix = key.split(":")[0];
-  if (prefix === "board") return s.alertBoardMeetings !== false;
+  if (prefix === "board" || prefix === "results") return s.alertBoardMeetings !== false;
   if (prefix === "exdiv" || prefix === "divnew") return s.alertExDates !== false;
   if (prefix === "digest") return s.alertWeeklyDigest !== false;
   if (prefix === "daily") return s.alertDaily !== false;
@@ -88,6 +91,12 @@ async function runAlertsForCurrentUser(forceDigest = false) {
   const settings: any = await getAppSettings();
   const token = settings.telegramBotToken ?? "";
   const chatId = settings.telegramChatId ?? "";
+  // The bot's messages still come here: set again if the address, the secret
+  // or the switch has changed (lib/telegram/hook).
+  if (token && chatId) {
+    const hook = await ensureHook(token, settings.telegramTrades !== false).catch((e) => ({ ok: false, detail: String(e) }));
+    if (!hook.ok) console.error("[telegram] the bot cannot take trades:", hook.detail);
+  }
   if (!settings.alertsEnabled || !token || !chatId) {
     return { skipped: true, reason: "alerts_disabled_or_unconfigured" };
   }
@@ -230,7 +239,7 @@ async function runAlertsForCurrentUser(forceDigest = false) {
   // 6. KMI drop-outs: a held share leaving the Meezan-screened KMI universe is
   //    exactly the moment a Shariah-conscious holder must act (exit/purify), and
   //    the semi-annual recomposition is otherwise silent. We diff against the
-  //    last KNOWN membership snapshot; when the market-watch feed is down every
+  //    last KNOWN membership snapshot; while the index pages are missing every
   //    row reads null and we skip entirely — a data outage must never read as
   //    "everything left the index".
   try {
@@ -247,11 +256,12 @@ async function runAlertsForCurrentUser(forceDigest = false) {
         if (stillTracked && !curSet.has(sym)) {
           candidates.push({
             key: `kmi-drop:${sym}:${month}`,
-            message: `🕌 <b>${sym}</b> has left the KMI Shariah universe (index recomposition). Review it: exit or purify per your policy — see the Shariah page.`,
+            message: `🕌 <b>${sym}</b> has left the KMI Shariah universe (index recomposition). Review it: exit or purify per your policy.`,
           });
         }
       }
-      await saveFeedSnapshot(myKey, cur, "ok", `${cur.length} compliant holdings`).catch(() => {});
+      const unsure = (prev.data ?? []).filter((s) => sh.holdings.some((h) => h.symbol === s && h.compliant === null));
+      await saveFeedSnapshot(myKey, [...cur, ...unsure], "ok", `${cur.length} compliant holdings`).catch(() => {});
     }
   } catch {
     /* shariah data unavailable — skip, never guess membership */
@@ -276,19 +286,18 @@ async function runAlertsForCurrentUser(forceDigest = false) {
     /* calendar unavailable — skip */
   }
 
-  // 7.5 Sell-discipline: fired triggers, expired cash, due re-buy reviews —
-  //     each becomes a Telegram nag, re-armed WEEKLY until a decision is logged
-  //     (the suppression window lives in the engine, the weekly re-nag here).
-  let decisionCards = 0;
+  // 7.5 Sell-discipline: fired triggers, expired cash, due re-buy reviews.
+  //     Each is sent again every week for as long as it fires.
+  const fired = new Set<string>();
   try {
     const inbox = await getDecisionInbox();
-    decisionCards = inbox.cards.filter((c) => c.severity === "action").length + inbox.reviewsDue.length;
     const week = isoWeekKey(new Date());
     for (const card of inbox.cards) {
       if (card.severity !== "action") continue;
+      fired.add(card.symbol);
       candidates.push({
         key: `sellsig:${card.type}:${card.symbol}:${week}`,
-        message: `🧭 ${card.message}\n→ Clear it on the Decisions page — sell, trim, or log "hold" with your reasoning.`,
+        message: `🧭 ${card.message}\n→ This comes back each week while your rule fires. ${card.kind === "trigger" ? "Sell, trim, or change the rule on the share's page." : "Act on it, or change the rule."}`,
       });
     }
   } catch {
@@ -415,7 +424,7 @@ async function runAlertsForCurrentUser(forceDigest = false) {
       const exWeek = exDatesAhead.map((e) => ({ symbol: e.symbol, ex: exDateOf(e.date, digestHolidays).exDate })).filter((e) => e.ex >= today && e.ex <= weekOn);
       lines.push(exWeek.length ? `Ex-dates (7d): ${exWeek.map((e) => `${e.symbol} ${e.ex.slice(5)}`).join(", ")}` : "Ex-dates (7d): none");
       lines.push(boardAhead.length ? `Board meetings: ${boardAhead.map((e) => `${e.symbol} ${e.date.slice(5)}`).join(", ")}` : "Board meetings (7d): none");
-      if (decisionCards > 0) lines.push(`⚠ <b>${decisionCards} decision${decisionCards === 1 ? "" : "s"} waiting</b> on the Decisions page — fired triggers and due reviews don't clear themselves.`);
+      if (fired.size > 0) lines.push(`⚠ Your rules have fired on <b>${[...fired].join(", ")}</b>`);
       candidates.push({ key: `digest:${isoWeekKey(new Date())}`, message: lines.join("\n") });
     }
   } catch {
@@ -485,9 +494,13 @@ async function runAlertsForCurrentUser(forceDigest = false) {
     }
   }
 
+  // A held company's results, once a period (lib/results).
+  candidates.push(...(await resultAlerts(await uid()).catch(() => [])));
   // How the night's read of the exchange went (lib/prices/sweep): one line
   // the morning after, and a warning in the evening if it has not started.
   candidates.push(...(await readAlerts(await uid()).catch(() => [])));
+  // The backup copies on the home machine, when they have stopped (lib/backup).
+  candidates.push(...(await backupAlerts().catch(() => [])));
   // The swing rulebook (lib/swing): from 6 pm, the next session's buys and
   // sells, today's fills and stops, and the shares to watch.
   candidates.push(...(await swingAlerts(await uid()).catch(() => [])));

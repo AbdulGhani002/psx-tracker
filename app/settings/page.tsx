@@ -4,7 +4,9 @@ import { SbpRatesManager } from "./SbpRatesManager";
 import { AppSettingsManager } from "./AppSettingsManager";
 import { BackupManager } from "./BackupManager";
 import { PortfoliosManager } from "./PortfoliosManager";
+import { PasswordForm } from "./PasswordForm";
 import { listPortfolios } from "@/lib/portfolios";
+import { backupCopies } from "@/lib/backup";
 import { Card } from "@/components/ui/Card";
 import { getSbpRates, getAppSettings, checkDataAvailability } from "@/lib/data";
 import { SBP_POLICY_RATE_DEFAULTS } from "@/lib/timeseries/sbp-rate";
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const avail = await checkDataAvailability();
-  const [rates, appSettings, portfolios] = await Promise.all([getSbpRates(), getAppSettings(), listPortfolios().catch(() => [])]);
+  const [rates, appSettings, portfolios, copies] = await Promise.all([getSbpRates(), getAppSettings(), listPortfolios().catch(() => []), backupCopies().catch(() => null)]);
   const usingDefaults = rates.length === 0;
   const defaults = SBP_POLICY_RATE_DEFAULTS.map((s) => ({ effectiveDate: s.from, rate: s.rate }));
 
@@ -37,9 +39,13 @@ export default async function SettingsPage() {
         <SbpRatesManager initialRates={rates} usingDefaults={usingDefaults} defaults={defaults} />
       </Card>
 
-      <Card title="Data and backup" eyebrow="Export everything, restore any time">
-        <p className="text-[12.5px] text-muted mb-3">Download a full JSON snapshot of your data, or restore from one.</p>
-        <BackupManager />
+      <Card title="Data and backup" eyebrow="Copies of everything, and how to load one back">
+        <BackupManager copies={copies} />
+      </Card>
+
+      <Card title="Password" eyebrow="What you sign in with">
+        <p className="text-[12.5px] text-muted mb-3">At least 8 characters. Forgotten it? The sign-in page sends a link to your Telegram chat, or by email when you have none.</p>
+        <PasswordForm />
       </Card>
 
       <Card title="Build" eyebrow="What you are running" action={<Link href="/changelog" className="text-[12px] link-underline">Changelog</Link>}>

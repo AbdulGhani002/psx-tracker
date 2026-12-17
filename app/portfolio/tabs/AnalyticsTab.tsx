@@ -9,15 +9,19 @@ import { Sunburst } from "@/components/charts/Sunburst";
 import { CompanyMark } from "@/components/ui/CompanyMark";
 import { getPerformance, getToday, getYields, getBookFigures } from "@/lib/analytics/dashboard";
 import { getRisk } from "@/lib/analytics/risk";
+import { getVsIndex } from "@/lib/analytics/vs-index";
 import { getPortfolioSummary, getAttribution } from "@/lib/data";
 import { fmtRs, fmtSignedRs, fmtSignedPct, fmtDate, fmtPct } from "@/lib/format";
 import type { PortfolioSearch } from "../page";
+import { VsIndexView } from "./VsIndexView";
 
-// Analytics in Zar's four views. Charts first, figures beside them, and no
-// paragraphs: a label names each panel and the numbers do the talking.
+// Analytics in Zar's four views, and the shares against the KSE-100. Charts
+// first, figures beside them, and no paragraphs: a label names each panel and
+// the numbers do the talking.
 
 const VIEWS = [
   { key: "returns", label: "Returns" },
+  { key: "kse100", label: "Vs KSE-100" },
   { key: "profitability", label: "Profitability" },
   { key: "diversification", label: "Diversification" },
   { key: "report", label: "Report" },
@@ -43,7 +47,7 @@ export async function AnalyticsTab({ search }: { search: PortfolioSearch }) {
             <Link key={v.key} href={href(v.key)} data-active={view === v.key}>{v.label}</Link>
           ))}
         </div>
-        {view !== "diversification" && (
+        {view !== "diversification" && view !== "kse100" && (
           <div className="seg">
             {RANGES.map((r) => (
               <Link key={r} href={href(view, r)} data-active={range === r}>{r}</Link>
@@ -52,6 +56,7 @@ export async function AnalyticsTab({ search }: { search: PortfolioSearch }) {
         )}
       </div>
       {view === "returns" && <Returns range={range} />}
+      {view === "kse100" && <VsIndex />}
       {view === "profitability" && <Profitability range={range} />}
       {view === "diversification" && <Diversification />}
       {view === "report" && <Report range={range} />}
@@ -91,6 +96,11 @@ async function Returns({ range }: { range: string }) {
       )}
     </div>
   );
+}
+
+async function VsIndex() {
+  const v = await getVsIndex().catch(() => null);
+  return v ? <VsIndexView v={v} /> : <Card title="Against the KSE-100"><div className="text-[12px] text-muted">Needs a trade and the index's closes.</div></Card>;
 }
 
 async function Profitability({ range }: { range: string }) {

@@ -1,7 +1,8 @@
 import "server-only";
 import { connectDb } from "@/lib/db";
 import { HoldingModel, FundamentalModel, BuyListModel } from "@/lib/models";
-import { fetchCompanyPage, parseFinancials } from "@/lib/prices/fundamentals";
+import { fetchCompanyPage, parseFinancials, parseQuarters } from "@/lib/prices/fundamentals";
+import { mergeResults } from "@/lib/calculations/results";
 import { parseFilings } from "@/lib/prices/filings";
 import { fetchPayouts } from "@/lib/prices/payouts";
 import { fetchBalanceSheet, FILED_REPORT } from "@/lib/prices/balance-sheet";
@@ -49,6 +50,8 @@ export async function readCompany(s: string, o: { lite?: boolean; reread?: boole
     for (const r of prev?.annual ?? []) byYear.set(r.fiscalYear, r);
     for (const r of fund?.annual ?? []) if (r.eps != null || r.profitAfterTax != null) byYear.set(r.fiscalYear, r);
     const annual = [...byYear.values()].sort((a, b) => b.fiscalYear - a.fiscalYear);
+    const yearEnd = fund?.fiscalYearEndMonth ?? prev?.fiscalYearEndMonth ?? null;
+    const periods = [...parseQuarters(html), ...(fund?.annual ?? []).map((r) => ({ fiscalYear: r.fiscalYear, quarter: 4, profit: r.profitAfterTax, eps: r.eps, sales: r.revenue }))];
 
     const update: Record<string, unknown> = {
       symbol: s,
@@ -93,6 +96,12 @@ export async function readCompany(s: string, o: { lite?: boolean; reread?: boole
         bsNote = `equity Rs ${(bs.equity / 1e9).toFixed(2)}B at ${bs.periodEnd} (${bs.consolidated ? "consolidated" : "standalone"}, ${bs.method})`;
       } else bsNote = "report not readable";
     } else if (newest) bsNote = prev?.balanceSheet ? `kept ${prev.balanceSheet.periodEnd}` : "report not readable (seen)";
+    if (yearEnd && periods.length > 0) {
+      // Read again: a letter may have added a quarter (lib/results.ts) while
+      // the report above was being read.
+      const kept: any = await FundamentalModel.findOne({ symbol: s }, { results: 1 }).lean();
+      update.results = mergeResults(kept?.results ?? [], periods, new Date().toISOString(), yearEnd);
+    }
     await FundamentalModel.findOneAndUpdate({ symbol: s }, { $set: update }, { upsert: true });
     return `${annual.length} years; ${bsNote}`;
   } catch (e) {

@@ -4,8 +4,7 @@ import { AnnouncementModel, FeedSnapshotModel } from "@/lib/models";
 import { listings } from "@/lib/listings";
 import { runAsUser } from "@/lib/auth/current-user";
 import { getBookFigures } from "@/lib/analytics/dashboard";
-import { fetchIndexConstituents } from "@/lib/timeseries/dps-indices";
-import { KSE100_FALLBACK } from "@/lib/quant/universe";
+import { kse100Symbols } from "@/lib/quant/universe";
 import { SHEET_PREFIX } from "@/lib/quant/sheet-bars";
 import type { DayRow } from "@/lib/timeseries/psx-history";
 import { addDays, backtest, emptyBook, equalWeightIndex, equityOf, market, prepare, prepareIndex, riskPctOf, signalAt, spliceIndex, stats, stepDay, SWING, targetsOf, watchAt, type Backtest, type Bar, type Book, type DayEvent, type Open, type Series, type Signal, type Stats, type Watch } from "@/lib/calculations/swing";
@@ -63,11 +62,7 @@ async function latestSheetDay(): Promise<string | null> {
   return d ? String(d.key).slice(SHEET_PREFIX.length) : null;
 }
 
-async function universe(): Promise<string[]> {
-  const kept = await fetchIndexConstituents("KSE100", false).catch(() => []);
-  const syms = kept.map((r) => r.symbol);
-  return syms.length >= 60 ? syms : [...KSE100_FALLBACK];
-}
+const universe = async (): Promise<string[]> => (await kse100Symbols()).symbols;
 
 async function rawBars(symbols: string[]): Promise<Map<string, Raw[]>> {
   const docs = (await FeedSnapshotModel.find({ key: { $in: symbols.map((s) => `eod:bars:${s}`) } }, { key: 1, data: 1 }).lean()) as any[];

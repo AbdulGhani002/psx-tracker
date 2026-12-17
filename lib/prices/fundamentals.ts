@@ -160,6 +160,29 @@ export function parseFinancials(html: string, symbol: string): CompanyFundamenta
   };
 }
 
+// The Quarterly table beside it: "Q1 2027" is the first quarter of the year
+// that ends in 2027. Figures as the page has them (profit and sales in
+// thousands); the fourth quarter is never listed.
+export function parseQuarters(html: string): Array<{ fiscalYear: number; quarter: number; profit: number | null; eps: number | null; sales: number | null }> {
+  const at = html.search(/class="tabs__panel"\s+data-name="Quarterly"/i);
+  if (at < 0) return [];
+  const rest = html.slice(at);
+  const end = rest.search(/<\/table>/i);
+  const panel = end > 0 ? rest.slice(0, end) : rest.slice(0, 4000);
+  const heads = [...panel.matchAll(/<th[^>]*>\s*Q([1-4])\s+(\d{4})\s*<\/th>/gi)].map((m) => ({ quarter: Number(m[1]), fiscalYear: Number(m[2]) }));
+  const row = (labels: string[]) => {
+    for (const l of labels) {
+      const cells = extractRow(panel, l).map(parseNum);
+      if (cells.some((c) => c != null)) return cells;
+    }
+    return [];
+  };
+  const profit = row(["Profit after Taxation"]);
+  const eps = row(["EPS"]);
+  const sales = row(["Sales", "Net Sales", "Total Income", "Mark-up Earned", "Revenue"]);
+  return heads.map((h, i) => ({ ...h, profit: profit[i] ?? null, eps: eps[i] ?? null, sales: sales[i] ?? null })).filter((q) => q.profit != null || q.eps != null);
+}
+
 const FY_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 // "Fiscal Year End June" in the company profile -> 6.
 export function parseFiscalYearEnd(html: string): number | null {

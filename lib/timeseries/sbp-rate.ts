@@ -31,15 +31,16 @@ export const SBP_POLICY_RATE_DEFAULTS: RateStep[] = [
 
 // The kept record, then whatever newer word there is (the month's rate as
 // entered, SBP's own page): each only when it starts after the record's last
-// step and changes the rate. Newest first; `src` names where the newest step
-// came from, null when it is the record's own.
-export function withNewerSteps(kept: RateStep[], newer: Array<RateStep & { src: string }>): { steps: RateStep[]; src: string | null } {
+// step and after `settled`, the last meeting whose decision is known, and
+// changes the rate. Newest first; `src` names where the newest step came
+// from, null when it is the record's own.
+export function withNewerSteps(kept: RateStep[], newer: Array<RateStep & { src: string }>, settled = ""): { steps: RateStep[]; src: string | null } {
   const base = [...kept].sort((a, b) => b.from.localeCompare(a.from));
   const last = base[0];
   let rate = last?.rate;
   let src: string | null = null;
   const add: RateStep[] = [];
-  for (const s of newer.filter((s) => !last || s.from > last.from).sort((a, b) => a.from.localeCompare(b.from))) {
+  for (const s of newer.filter((s) => s.from > (last?.from ?? "") && s.from > settled).sort((a, b) => a.from.localeCompare(b.from))) {
     if (s.rate === rate) continue;
     add.unshift({ from: s.from, rate: s.rate });
     rate = s.rate;

@@ -9,7 +9,7 @@ import { cache } from "react";
 import { getAllTransactions, getPortfolioSummary, getMutualFundsValued, getSavingsValued, getFixedIncomeValued, getCashEntries, getCashSummary, getNetWorth, getAllHoldings, getAppSettings, getCurrentPrices, getDividendForecast } from "@/lib/data";
 import { getCurrentUserId } from "@/lib/auth/current-user";
 import { computeBenchmarkCached } from "@/lib/feeds/benchmark";
-import { eodBarsCached } from "@/lib/timeseries/eod-cache";
+import { recentBars } from "@/lib/timeseries/eod-cache";
 import { listPortfolios, filterFor, type PortfolioView } from "@/lib/portfolios";
 import { connectDb } from "@/lib/db";
 import { TransactionModel } from "@/lib/models/Transaction";
@@ -55,7 +55,7 @@ export type TodayView = {
 async function _getToday(): Promise<TodayView> {
   const summary = await getPortfolioSummary();
   const held = summary.positions.filter((p) => p.shares > 0);
-  const bars = await eodBarsCached(held.map((p) => p.symbol));
+  const bars = await recentBars(held.map((p) => p.symbol));
   const names: NameDay[] = [];
   let asOf = "";
   for (const p of held) {
@@ -166,7 +166,7 @@ async function _getPortfolioCards(): Promise<PortfolioCard[]> {
   // Value at the same quotes the net worth uses, so the card and the top of
   // the page agree; the day's move and the sparkline come from the bars, the
   // way Today's P&L does.
-  const [bars, prices] = await Promise.all([eodBarsCached([...allSymbols]), getCurrentPrices([...allSymbols])]);
+  const [bars, prices] = await Promise.all([recentBars([...allSymbols]), getCurrentPrices([...allSymbols])]);
   for (const { p, shares, invested, heldDividends, realized, dividends, cash } of perPortfolio) {
     let equity = 0, equity30 = 0, prev = 0, last30 = 0;
     const spark = new Array<number>(30).fill(0);

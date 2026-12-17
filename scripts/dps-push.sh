@@ -13,6 +13,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = "--now" ] || sleep $((RANDOM % 900))
+
+echo "=== $(date '+%Y-%m-%d %H:%M') the server's nightly backup"
+bash scripts/pull-backup.sh || echo "no backup taken this time"
+
 TMPDIR_W=$(cygpath -m "${TEMP:-/tmp}" 2>/dev/null || echo "${TEMP:-/tmp}")
 OUT="$TMPDIR_W/psx-dps-bundle.json"
 PLAN="$TMPDIR_W/psx-dps-plan.json"

@@ -30,9 +30,10 @@ function clientIp(req: NextRequest): string {
   return "unknown";
 }
 
-// Public paths: the auth screens and the auth endpoints themselves.
+// Public paths: the auth screens, the auth endpoints themselves, and where
+// Telegram posts what the bot is sent (it has its own secret to check).
 function isPublic(pathname: string): boolean {
-  const pages = new Set(["/login", "/reset-password", "/verify"]);
+  const pages = new Set(["/login", "/reset-password", "/verify", "/api/telegram/webhook"]);
   if (pages.has(pathname)) return true;
   return pathname.startsWith("/api/auth/");
 }

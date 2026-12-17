@@ -7,22 +7,25 @@
 // cannot read goes again as plain text, so a stray "<" never costs an alert.
 
 export const TELEGRAM_MAX_TEXT = 4096;
+// Somewhere else only for a test run against a stand-in.
+const API = process.env.TELEGRAM_API || "https://api.telegram.org";
 
-type Sent = { ok: boolean; detail?: string; status?: number };
+type Sent = { ok: boolean; detail?: string; status?: number; result?: any };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function call(token: string, method: string, body: () => RequestInit["body"], json: boolean): Promise<Sent> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      const res = await fetch(`${API}/bot${token}/${method}`, {
         method: "POST",
         headers: json ? { "content-type": "application/json" } : undefined,
         body: body(),
         cache: "no-store",
+        ...(json ? { signal: AbortSignal.timeout(20_000) } : {}), // files can take longer
       });
       const out: any = await res.json().catch(() => ({}));
-      if (res.ok && out?.ok === true) return { ok: true };
+      if (res.ok && out?.ok === true) return { ok: true, result: out.result };
       const busy = res.status === 429 || res.status >= 500;
       if (!busy || attempt >= 2) return { ok: false, detail: out?.description ?? `HTTP ${res.status}`, status: res.status };
       await sleep(Math.min(5, Number(out?.parameters?.retry_after) || 2) * 1000);
@@ -71,6 +74,43 @@ export async function sendTelegram(token: string, chatId: string, text: string):
     if (!r.ok) return { ok: false, detail: r.detail };
   }
   return { ok: true };
+}
+
+// Any other method of the Bot API, with its result.
+export const telegramCall = (token: string, method: string, params: Record<string, unknown> = {}) => call(token, method, () => JSON.stringify(params), true);
+
+export type TelegramButton = { text: string; data: string };
+const keyboard = (buttons: TelegramButton[] | null) => (buttons ? { reply_markup: { inline_keyboard: buttons.length ? [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] : [] } } : {});
+
+// A message with buttons under it; the id is for editing it later.
+export async function sendTelegramAsk(token: string, chatId: string, text: string, buttons: TelegramButton[] | null): Promise<{ ok: boolean; messageId: number | null; detail?: string }> {
+  const part = splitTelegram(text)[0];
+  const params = (html: boolean) => ({ chat_id: chatId, text: html ? part : plainText(part), ...(html ? { parse_mode: "HTML" } : {}), disable_web_page_preview: true, ...keyboard(buttons) });
+  let r = await telegramCall(token, "sendMessage", params(true));
+  if (!r.ok && unreadable(r)) r = await telegramCall(token, "sendMessage", params(false));
+  return { ok: r.ok, messageId: r.result?.message_id ?? null, detail: r.detail };
+}
+
+// The same message with other words and buttons (none: they go away).
+export async function editTelegram(token: string, chatId: string, messageId: number, text: string, buttons: TelegramButton[] = []): Promise<{ ok: boolean; detail?: string }> {
+  const part = splitTelegram(text)[0];
+  const params = (html: boolean) => ({ chat_id: chatId, message_id: messageId, text: html ? part : plainText(part), ...(html ? { parse_mode: "HTML" } : {}), disable_web_page_preview: true, ...keyboard(buttons) });
+  let r = await telegramCall(token, "editMessageText", params(true));
+  if (!r.ok && unreadable(r)) r = await telegramCall(token, "editMessageText", params(false));
+  return { ok: r.ok || /message is not modified/i.test(r.detail ?? ""), detail: r.detail };
+}
+
+// A file sent to the bot (20 MB at most, Telegram's limit for bots).
+export async function telegramFile(token: string, fileId: string): Promise<Uint8Array | null> {
+  const f = await telegramCall(token, "getFile", { file_id: fileId });
+  const path = f.result?.file_path;
+  if (!path) return null;
+  try {
+    const res = await fetch(`${API}/file/bot${token}/${path}`, { cache: "no-store", signal: AbortSignal.timeout(30_000) });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
 }
 
 // Send up to ten photos as one album, each with its own caption. Telegram shows

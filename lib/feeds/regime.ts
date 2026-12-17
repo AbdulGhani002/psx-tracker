@@ -2,8 +2,8 @@
 //
 // Eight of the nine signals come from data the app already fetches for other
 // pages: the KSE-100 end-of-day series, Yahoo for Brent and the rupee, the SBP
-// rate table, the CPI feed, the analytics service's NCCPL flows, and the PSX
-// market-watch board. Nothing new is paid for.
+// rate table, the CPI feed, the analytics service's NCCPL flows, and the KSE-100
+// members' closing prices. Nothing new is paid for.
 //
 // Politics is the one signal that stays manual, and it stays manual on purpose.
 // There is no feed for "is the IMF programme on track", and a sentiment score
@@ -14,11 +14,11 @@
 // unknown and simply drops out of the average, rather than scoring zero and
 // quietly dragging the total toward neutral.
 
-import { eodSeriesCached } from "@/lib/timeseries/eod-cache";
+import { eodSeriesCached, recentBars } from "@/lib/timeseries/eod-cache";
 import { fetchYahooDaily } from "@/lib/timeseries/yahoo";
 import { getSbpRateSteps, getInflationLive, getFeedSnapshot, saveFeedSnapshot } from "@/lib/data";
 import { getFlows } from "@/lib/analytics";
-import { fetchMarketWatch, isInIndex } from "@/lib/prices/marketwatch";
+import { kse100Symbols } from "@/lib/quant/universe";
 import {
   scoreTrend200,
   scoreCross,
@@ -28,20 +28,19 @@ import {
   scoreCpi,
   scoreForeign,
   scoreBreadth,
+  breadthBySession,
   SIGNAL_HINTS,
+  type BreadthPoint,
   type RegimeSignal,
 } from "@/lib/calculations/regime";
 
 export const REGIME_AUTO_KEY = "regime:auto";
-export const BREADTH_HISTORY_KEY = "regime:breadth";
 const FRESH_MS = 6 * 60 * 60 * 1000;
 
 // How many past sessions of breadth to average over. One session is a coin
 // toss; two weeks is a character.
 const BREADTH_WINDOW = 10;
-const BREADTH_MIN = 3; // below this, say we are still collecting rather than score it
-
-export type BreadthPoint = { date: string; advancePct: number; moved: number; medianChangePct: number };
+const BREADTH_MIN = 3; // below this it is not scored
 
 export type AutoSignals = {
   signals: RegimeSignal[];
@@ -235,11 +234,10 @@ export async function computeAutoSignals(): Promise<AutoSignals> {
 
   // --- breadth ----------------------------------------------------------------
   try {
-    const breadth = await updateBreadthHistory();
-    if (breadth.points.length >= BREADTH_MIN) {
-      const avg =
-        breadth.points.reduce((s, p) => s + p.advancePct, 0) / breadth.points.length;
-      const s = scoreBreadth(avg, breadth.points.length);
+    const sessions = await breadthNow();
+    if (sessions.length >= BREADTH_MIN) {
+      const avg = sessions.reduce((s, p) => s + p.advancePct, 0) / sessions.length;
+      const s = scoreBreadth(avg, sessions.length);
       signals.push({
         key: "breadth",
         label: "Market breadth",
@@ -250,54 +248,21 @@ export async function computeAutoSignals(): Promise<AutoSignals> {
         hint: SIGNAL_HINTS.breadth,
       });
     } else {
-      signals.push(
-        unknown(
-          "breadth",
-          "Market breadth",
-          `still collecting — ${breadth.points.length} of ${BREADTH_MIN} sessions stored`
-        )
-      );
+      signals.push(unknown("breadth", "Market breadth", "too few closing prices on file"));
     }
   } catch {
-    signals.push(unknown("breadth", "Market breadth", "market-watch board unavailable"));
+    signals.push(unknown("breadth", "Market breadth", "closing prices unavailable"));
   }
 
   return { signals, indexLevel, indexAsOf, ma50, ma200, at };
 }
 
-// Breadth needs a history and PSX publishes only today. So today is appended to
-// a stored series, one point per trading day, and the score reads the average.
-// Re-running on the same day overwrites that day rather than stacking it.
-export async function updateBreadthHistory(): Promise<{ points: BreadthPoint[]; today: BreadthPoint | null }> {
-  const stored = await getFeedSnapshot<BreadthPoint[]>(BREADTH_HISTORY_KEY);
-  const points: BreadthPoint[] = Array.isArray(stored.data) ? [...stored.data] : [];
-
-  const mw = await fetchMarketWatch();
-  if (!mw || mw.size === 0) return { points: points.slice(-BREADTH_WINDOW), today: null };
-
-  const members = [...mw.values()].filter((r) => isInIndex(r, "KSE100"));
-  // A name that did not trade has no opinion. Counting it as unchanged would
-  // drag every reading toward the middle on a quiet day.
-  const moved = members.filter((r) => r.changePct != null && Math.abs(r.changePct) > 0.0001);
-  if (moved.length < 20) return { points: points.slice(-BREADTH_WINDOW), today: null };
-
-  const advances = moved.filter((r) => (r.changePct as number) > 0).length;
-  const changes = moved.map((r) => r.changePct as number).sort((a, b) => a - b);
-  const median = changes[Math.floor(changes.length / 2)];
-
-  const today: BreadthPoint = {
-    date: new Date().toISOString().slice(0, 10),
-    advancePct: (advances / moved.length) * 100,
-    moved: moved.length,
-    medianChangePct: median,
-  };
-
-  const kept = points.filter((p) => p.date !== today.date);
-  kept.push(today);
-  kept.sort((a, b) => a.date.localeCompare(b.date));
-  const trimmed = kept.slice(-BREADTH_WINDOW);
-  await saveFeedSnapshot(BREADTH_HISTORY_KEY, trimmed, "ok", `${trimmed.length} sessions`).catch(() => {});
-  return { points: trimmed, today };
+// The last sessions of the KSE-100's members, from the closing prices kept.
+async function breadthNow(): Promise<BreadthPoint[]> {
+  const { symbols } = await kse100Symbols();
+  const [index, bars] = await Promise.all([recentBars(["KSE100"]), recentBars(symbols, BREADTH_WINDOW + 5)]);
+  const days = (index.get("KSE100") ?? []).slice(-(BREADTH_WINDOW + 1)).map((b) => b.date);
+  return breadthBySession(days, [...bars.values()].map((b) => new Map(b.map((x) => [x.date, x.close]))));
 }
 
 // Cached wrapper: the auto signals need several external fetches, and the

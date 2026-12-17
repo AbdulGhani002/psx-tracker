@@ -59,13 +59,13 @@ const nextConfig = {
       { source: "/backtest", destination: "/screener", permanent: true },
       { source: "/glossary", destination: "/", permanent: true },
       // 26 Aug: the zakat calculator is gone at the owner's request — this app
-      // records what happened, and how much zakat is owed is his call to make,
+      // records what happened, and how much zakat is owed is their call to make,
       // not a number for a portfolio tracker to assert. The zakat DEDUCTED on
       // dividend warrants stays exactly where it was: that is money a payer
       // actually withheld, and it is part of what each dividend netted.
       { source: "/zakat", destination: "/wealth", permanent: true },
       // 2 Sep: heatmap, companies and PMEX screens removed at the owner's
-      // request — three pages he had stopped opening. The PMEX LIBRARIES and
+      // request: three pages no longer opened. The PMEX LIBRARIES and
       // API stay: /wealth still reports realised PMEX profit per financial
       // year, and that reconciliation is the reason the data exists at all.
       { source: "/heatmap", destination: "/holdings", permanent: true },
@@ -86,6 +86,7 @@ const nextConfig = {
     // Contract-note and iSave-statement parsing use unpdf's positional
     // extraction; the standalone build must carry the package for them too.
     "/api/transactions/parse-note/**/*": ["./node_modules/unpdf/**/*"],
+    "/api/telegram/webhook/**/*": ["./node_modules/unpdf/**/*"],
     "/api/funds/statement/**/*": ["./node_modules/unpdf/**/*"],
   },
   experimental: {

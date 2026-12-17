@@ -61,6 +61,7 @@ const KINDS: Array<[string, string]> = [
   ["Board Meeting Other Than Financial Results", "board"],
   ["Board Meeting Annual Financials 2026", "board"],
   ["Financial Results for the Year Ended June 30, 2026", "results"],
+  ["Financial Result for the Quarter Ended September 30, 2026", "results"],
   ["Transmission of Annual Financial Statements for the Year Ended 2026-06-30", "results"],
   ["Credit of Interim Cash Dividend Q2 2026", "payout"],
   ["PUBLICATION OF NOTICES FOR THE CREDIT OF INTERIM CASH DIVIDEND (D-46)", "payout"],

@@ -5,10 +5,21 @@ import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
+import { fmtDateTime } from "@/lib/format";
+import type { Copies, Copy } from "@/lib/calculations/backup";
 
 type RestoreReport = Record<string, { restored: number; cleared?: number; failed?: number; error?: string; rolledBack?: boolean }>;
 
-export function BackupManager() {
+function CopyLine({ where, copy, none }: { where: string; copy: Copy | null; none: string }) {
+  return (
+    <div className="rounded-lg px-3 py-2.5" style={{ background: "var(--surface-2)" }}>
+      <div className="text-[11.5px] text-muted">{where}</div>
+      <div className="text-[13px] font-medium mt-0.5">{copy ? `${fmtDateTime(copy.at)}, ${(copy.bytes / 1e6).toFixed(1)} MB` : none}</div>
+    </div>
+  );
+}
+
+export function BackupManager({ copies = null }: { copies?: Copies | null }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"replace" | "merge">("merge");
@@ -72,10 +83,19 @@ export function BackupManager() {
     <Card>
       <div className="space-y-6">
         <div>
+          <div className="label-cap mb-2">Every night</div>
+          <p className="text-[13px] text-muted mb-3 max-w-[60ch]">The server copies the whole database, and your PC takes that copy over in the evening.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-[520px]">
+            <CopyLine where="On the server" copy={copies?.server ?? null} none="No copy found" />
+            <CopyLine where="On your PC" copy={copies?.pc ?? null} none="Not yet" />
+          </div>
+        </div>
+
+        <div className="pt-5 border-t border-rule">
           <div className="label-cap mb-2">Download</div>
           <p className="text-[13px] text-muted mb-3 max-w-[60ch]">
-            Saves every collection (holdings, transactions including trash, dividends, cash,
-            funds, savings, commodities, settings, buy list) to one JSON file. Keep it somewhere safe.
+            Everything in your account in one file: trades, deposits, funds, fixed deposits, portfolios,
+            price rules, buy list, principles and settings. It holds your Telegram bot&apos;s key, so keep it private.
           </p>
           {/* A plain link works: the endpoint sends a download header and the
               browser reuses your login. */}
@@ -90,9 +110,9 @@ export function BackupManager() {
         <div className="pt-5 border-t border-rule">
           <div className="label-cap mb-2">Restore</div>
           <p className="text-[13px] text-muted mb-4 max-w-[60ch]">
-            Load a backup file. <span className="font-medium">Merge</span> adds or overwrites rows by id and
-            leaves everything else untouched. <span className="font-medium">Replace</span> wipes each
-            collection first, then loads the file — use it to roll back to an exact snapshot.
+            <span className="font-medium">Merge</span> adds what is missing, puts the file&apos;s version over
+            what you have of the same, and leaves the rest. <span className="font-medium">Replace</span> clears
+            everything first, to go back to exactly what the file has.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 items-end">
@@ -110,8 +130,8 @@ export function BackupManager() {
               value={mode}
               onChange={(v) => setMode(v as "replace" | "merge")}
               options={[
-                { value: "merge", label: "Merge (safe — upsert by id)" },
-                { value: "replace", label: "Replace (wipe then load)" },
+                { value: "merge", label: "Merge (clears nothing)" },
+                { value: "replace", label: "Replace (clears, then loads)" },
               ]}
             />
           </div>

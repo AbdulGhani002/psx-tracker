@@ -20,13 +20,10 @@ import { fetchAllNavs, findNav, fetchFundReturns } from "./funds/mufap";
 import { valueSavings, valueFund, type SavingsValuation, type FundValuation } from "./calculations/assets";
 
 import { buildLots, previewSell, type Disposal, type CgtSummary } from "./calculations/lots";
-import { computeRisk, type RiskMetrics } from "./calculations/risk";
 import { computePSXFees } from "./calculations/fees";
 import { valueTrade, expiryStatus, type TradeValuation } from "./calculations/pmex";
 import { summarisePmex, fyWindow, financialYearOf, activeFinancialYears, type PmexSummary, type FyWindow } from "./calculations/pmex-summary";
 import { getCommodityRef } from "./commodities/refs";
-import { buildBenchmarkSeries } from "./timeseries/portfolio-history";
-import { fetchEodSeries } from "./timeseries/psx-eod";
 import { getPrices } from "./prices";
 import { getPriceFreshness } from "./prices";
 import { planDeployment, type DeployCandidate, type DeployPlan } from "./calculations/deploy-plan";
@@ -34,11 +31,10 @@ import { summarisePortfolio, computeCashBalance, summarisePmexAccount, type Port
 import { forecastDividends, type DividendForecast } from "./calculations/dividend-forecast";
 import { withLetterRows } from "./calculations/payout-letter";
 import { computeSotp, deriveSharesOutstanding, type SotpResult } from "./calculations/sotp";
-import { analyzeConcentration, analyzeCorrelation, type ConcentrationResult, type CorrelationResult } from "./calculations/risk-analysis";
-import { fetchManyEod } from "./timeseries/psx-eod";
-import { fetchMarketWatch, indexLabel, isInIndex } from "./prices/marketwatch";
+import { recentBars } from "./timeseries/eod-cache";
+import type { EodBar } from "./timeseries/psx-eod";
+import { indexLabel, indexMembers, kmiStatus } from "./prices/index-members";
 import { taxYearOf } from "./dates";
-import { type SectorComparison } from "./calculations/sector-weights";
 
 function plain<T>(v: unknown): T {
   return JSON.parse(JSON.stringify(v));
@@ -242,51 +238,6 @@ export async function getDividendForecast(): Promise<DividendForecast> {
   return forecastDividends(transactions, holdings, { fundamentals, prices: priceMap });
 }
 
-export type RiskAnalysis = {
-  concentration: ConcentrationResult;
-  correlation: CorrelationResult;
-  stressBase: { equity: number; funds: number; savings: number; cash: number };
-  safeRatePct: number;
-};
-
-// Concentration + correlation + the base figures for the (client-side) stress
-// test. Correlation uses EOD price series per holding.
-export async function getRiskAnalysis(): Promise<RiskAnalysis> {
-  return cachedSnapshot("page:riskAnalysis", 90 * 60 * 1000, computeRiskAnalysis);
-}
-
-async function computeRiskAnalysis(): Promise<RiskAnalysis> {
-  const [summary, nw] = await Promise.all([getPortfolioSummary(), getNetWorth().catch(() => null)]);
-  const positions = summary.positions
-    .filter((p) => p.marketValue > 0)
-    .map((p) => ({ symbol: p.symbol, sector: p.sector, marketValue: p.marketValue }));
-  const concentration = analyzeConcentration(positions);
-
-  let correlation: CorrelationResult = { symbols: [], matrix: [], avgPairwise: null, mostCorrelated: null };
-  try {
-    const symbols = positions.map((p) => p.symbol);
-    if (symbols.length >= 2) {
-      const eod = await fetchManyEod(symbols);
-      const series = [...eod.entries()].map(([symbol, points]) => ({ symbol, points: points.map((p) => ({ date: p.date, close: p.close })) }));
-      correlation = analyzeCorrelation(series);
-    }
-  } catch {
-    /* correlation is best-effort */
-  }
-
-  const stressBase = {
-    equity: (nw as any)?.equity ?? summary.totalValue ?? 0,
-    funds: (nw as any)?.funds ?? 0,
-    savings: (nw as any)?.savings ?? 0,
-    // Brokerage cash is not part of net worth — see _getNetWorth. Stated as an
-    // explicit zero rather than an absent field, so the stress test is not
-    // quietly reading `undefined` off a type that no longer carries it.
-    cash: 0,
-  };
-
-  return { concentration, correlation, stressBase, safeRatePct: 3 };
-}
-
 // --- Precomputed feed snapshots ---------------------------------------------
 // Heavy datasets (e.g. KSE-100 sector weights) are computed by a background cron
 // and stored as a single latest document per key, so the UI reads them
@@ -341,45 +292,12 @@ export async function cachedSnapshot<T>(key: string, ttlMs: number, compute: () 
   }
 }
 
-// Warm the current user's expensive page aggregates. Runs inside a
-// runAsUser(...) scope on the cron, so the getters cache under per-user keys.
-export async function warmPageCaches(): Promise<Record<string, string>> {
-  const jobs: Array<[string, () => Promise<unknown>]> = [
-    ["riskMetrics", getRiskMetrics],
-    ["riskAnalysis", getRiskAnalysis],
-    ["todaysMovers", getTodaysMovers],
-    ["shariah", getShariahStatus],
-  ];
-  const out: Record<string, string> = {};
-  for (const [name, fn] of jobs) {
-    try {
-      await fn();
-      out[name] = "ok";
-    } catch (e) {
-      out[name] = "error: " + String(e).slice(0, 60);
-    }
-  }
-  return out;
-}
-
 // Every user id — the cron loops these to warm each account's caches.
 export async function getAllUserIds(): Promise<string[]> {
   if (!(await tryConnect())) return [];
   const docs = await UserModel.find({}, { _id: 1 }).lean();
   return docs.map((u: any) => String(u._id));
 }
-
-export type SectorComparisonResult = {
-  comparison: SectorComparison[];
-  index: string;
-  asOf: string | null; // when the index snapshot was built
-  updatedAt: string | null; // when it was stored
-  status: string;
-  note: string;
-  membersPriced: number;
-  membersTotal: number;
-  yourEquityValue: number;
-};
 
 export type LookThrough = SotpResult & { symbol: string; name: string; children?: LookThrough[]; partial?: boolean };
 
@@ -508,7 +426,7 @@ export type MarketContext = {
 };
 
 // Derived market context for a symbol: 52-week range from EOD history + index
-// membership from PSX market-watch. All from free PSX data, no paid feed.
+// membership from the index pages kept. All from free PSX data, no paid feed.
 export type ShariahHolding = {
   symbol: string;
   name: string;
@@ -517,7 +435,7 @@ export type ShariahHolding = {
   marketValue: number;
   inKmi30: boolean;
   inKmiAllShare: boolean;
-  compliant: boolean | null; // null = unknown (symbol not in market-watch feed)
+  compliant: boolean | null; // null = not known yet (lib/prices/index-members)
   dividendThisYear: number;
   purificationPct: number;
   purificationDue: number;
@@ -540,11 +458,11 @@ export async function getShariahStatus(): Promise<{
 }
 
 async function computeShariahStatus() {
-  const [summary, holdings, txs, mw] = await Promise.all([
+  const [summary, holdings, txs, members] = await Promise.all([
     getPortfolioSummary(),
     getAllHoldings(),
     getAllTransactions(),
-    fetchMarketWatch().catch(() => null),
+    indexMembers(["KMI30", "KMIALLSHR"]),
   ]);
   const nameBySym = new Map(holdings.map((h: any) => [h.symbol, h.name]));
   const purifBySym = new Map(holdings.map((h: any) => [h.symbol, h.purificationPctOfDividend ?? 0]));
@@ -558,10 +476,7 @@ async function computeShariahStatus() {
 
   const active = summary.positions.filter((p) => p.shares > 0);
   const out: ShariahHolding[] = active.map((p) => {
-    const row = mw?.get(p.symbol);
-    const inKmi30 = row ? isInIndex(row, "KMI30") : false;
-    const inKmiAll = row ? isInIndex(row, "KMIALLSHR") : false;
-    const compliant = row ? inKmi30 || inKmiAll : null;
+    const { inKmi30, inKmiAllShare, compliant } = kmiStatus(p.symbol, members);
     const purificationPct = purifBySym.get(p.symbol) ?? 0;
     const dividendThisYear = divBySym.get(p.symbol) ?? 0;
     return {
@@ -571,7 +486,7 @@ async function computeShariahStatus() {
       shares: p.shares,
       marketValue: p.marketValue,
       inKmi30,
-      inKmiAllShare: inKmiAll,
+      inKmiAllShare,
       compliant,
       dividendThisYear,
       purificationPct,
@@ -595,10 +510,10 @@ async function computeShariahStatus() {
 
 export async function getMarketContext(symbol: string): Promise<MarketContext> {
   const sym = symbol.toUpperCase();
-  const [eod, prices, mw] = await Promise.all([
-    fetchEodSeries(sym).catch(() => [] as { date: string; close: number }[]),
+  const [eod, prices, members] = await Promise.all([
+    recentBars([sym]).then((m) => m.get(sym) ?? []).catch(() => [] as EodBar[]),
     getCurrentPrices([sym]),
-    fetchMarketWatch().catch(() => null),
+    indexMembers(),
   ]);
   const cutoff = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
   const closes = eod.filter((p) => p.date >= cutoff).map((p) => p.close).filter((c) => c > 0);
@@ -609,8 +524,7 @@ export async function getMarketContext(symbol: string): Promise<MarketContext> {
     week52High != null && week52Low != null && week52High > week52Low && price > 0
       ? ((price - week52Low) / (week52High - week52Low)) * 100
       : null;
-  const row = mw?.get(sym);
-  const indices = row ? row.listedIn.map(indexLabel) : [];
+  const indices = [...members].filter(([, shares]) => shares.has(sym)).map(([code]) => indexLabel(code));
   return { symbol: sym, price, week52High, week52Low, positionPct, indices };
 }
 
@@ -800,9 +714,7 @@ async function _getAttribution(days = 30): Promise<Attribution> {
   const summary = await getPortfolioSummary();
   const held = summary.positions.filter((x) => x.shares > 0);
   const sinceIso = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  const eod = held.length
-    ? await fetchManyEod(held.map((h) => h.symbol)).catch(() => new Map<string, { date: string; close: number }[]>())
-    : new Map<string, { date: string; close: number }[]>();
+  const eod = await recentBars(held.map((h) => h.symbol)).catch(() => new Map<string, EodBar[]>());
   return computeAttribution({
     positions: held.map((x) => ({ symbol: x.symbol, shares: x.shares, priceKnown: x.priceKnown, currentPrice: x.currentPrice })),
     series: eod,
@@ -815,9 +727,9 @@ export const getAttribution = cache(_getAttribution);
 //   user  — the user's own curve from Settings (they override everything)
 //   kept  — the record kept in the database: SBP's history back to 1991,
 //           extended by each decision read from the news (lib/market-calendar)
-//   then newer word than the record, when it starts after the record's last
-//   step and changes the rate: the month's rate as entered on the strategy
-//   page (from the 1st) or SBP's own page ("monthly", "live")
+//   then newer word than the record, when it starts after its last step and
+//   the last decision read, and changes the rate: the month's rate as entered
+//   (from the 1st) or SBP's own page ("monthly", "live")
 //   stale — nothing kept: the built-in history only
 // `isCustom` tells the UI the user's curve is active; `liveAsOf` is the day
 // the newest step began.
@@ -827,6 +739,7 @@ export const getAttribution = cache(_getAttribution);
 const SBP_STALE_MS = 20 * 86400000;
 const sbpStale = (live: StoredSbp | null) => !live?.rates.fetchedAt || Date.now() - Date.parse(live.rates.fetchedAt) > SBP_STALE_MS;
 export const POLICY_HISTORY_KEY = "rates:policy-history";
+export const MPC_KEY = "mpc:mettis"; // the meetings read (lib/market-calendar)
 
 async function _getSbpRateSteps(): Promise<{
   steps: RateStep[];
@@ -846,17 +759,19 @@ async function _getSbpRateSteps(): Promise<{
       liveAsOf: null,
     };
   }
-  const [kept, live, months] = await Promise.all([
+  const [kept, live, months, mpc] = await Promise.all([
     getFeedSnapshot<{ steps: RateStep[] }>(POLICY_HISTORY_KEY).catch(() => null),
     getSbpLive(),
     RateSnapshotModel.find({ userId: await meId(), policyPct: { $ne: null } }, { month: 1, policyPct: 1 }).lean() as Promise<any[]>,
+    getFeedSnapshot<{ decisions?: Array<{ decided: string }> }>(MPC_KEY).catch(() => null),
   ]);
   const record = (kept?.data?.steps ?? []).filter((s) => s?.from && Number.isFinite(Number(s.rate))).map((s) => ({ from: String(s.from), rate: Number(s.rate) }));
   const newer = [
     ...months.map((m) => ({ from: `${m.month}-01`, rate: Number(m.policyPct), src: "monthly" })),
     ...(live?.rates.policyRatePct != null ? [{ from: live.firstSeenFrom, rate: live.rates.policyRatePct, src: "live" }] : []),
   ];
-  const { steps, src } = withNewerSteps(record.length ? record : SBP_POLICY_RATE_DEFAULTS, newer);
+  const settled = (mpc?.data?.decisions ?? []).map((d) => String(d.decided)).sort().pop();
+  const { steps, src } = withNewerSteps(record.length ? record : SBP_POLICY_RATE_DEFAULTS, newer, settled);
   return { steps, isCustom: false, source: (src ?? (record.length ? "kept" : "stale")) as "kept" | "monthly" | "live" | "stale", liveAsOf: steps[0]?.from ?? null };
 }
 export const getSbpRateSteps = cache(_getSbpRateSteps);
@@ -1213,6 +1128,7 @@ async function _getAppSettings(): Promise<AppSettings> {
     alertBoardMeetings: (doc as any)?.alertBoardMeetings ?? DEFAULT_SETTINGS.alertBoardMeetings,
     alertWeeklyDigest: (doc as any)?.alertWeeklyDigest ?? DEFAULT_SETTINGS.alertWeeklyDigest,
     telegramQuant: (doc as any)?.telegramQuant ?? DEFAULT_SETTINGS.telegramQuant,
+    telegramTrades: (doc as any)?.telegramTrades ?? DEFAULT_SETTINGS.telegramTrades,
     strategyRisk: (doc as any)?.strategyRisk ?? DEFAULT_SETTINGS.strategyRisk,
     strategyHorizon: (doc as any)?.strategyHorizon ?? DEFAULT_SETTINGS.strategyHorizon,
     ratesDay: (doc as any)?.ratesDay ?? DEFAULT_SETTINGS.ratesDay,
@@ -1421,27 +1337,6 @@ export async function getTaxYears(): Promise<TaxYearRow[]> {
   return packs.map((p) => ({ endYear: p.year.endYear, label: p.year.label, current: p.year.endYear === cur, cgt: p.cgt.cgt, dividendTax: p.divTotals.wht, fixedTax: paidTax(p), total: p.cgt.cgt + p.divTotals.wht + paidTax(p) }));
 }
 
-async function _getRiskMetrics(): Promise<RiskMetrics | null> {
-  return cachedSnapshot("page:riskMetrics", 90 * 60 * 1000, computeRiskMetrics);
-}
-
-async function computeRiskMetrics(): Promise<RiskMetrics | null> {
-  const { steps } = await getSbpRateSteps();
-  // Reuse the cached 1Y benchmark series (warmed by the cron) instead of
-  // rebuilding it live — that rebuild was the dashboard's main slowdown.
-  const snap = await getFeedSnapshot<any>(`benchmark:1Y:${await meId()}`);
-  let series: any = snap.data;
-  if (!series || !Array.isArray(series.points)) {
-    const txs = await getAllTransactions();
-    series = await buildBenchmarkSeries({ transactions: txs, rangeKey: "1Y", rateSteps: steps });
-  }
-  if (!series) return null;
-  const portfolio = series.points.map((p: any) => p.portfolio).filter((x: any): x is number => x != null);
-  const benchmark = series.points.map((p: any) => p.kse100).filter((x: any): x is number => x != null);
-  const rf = policyRateOn(new Date().toISOString().slice(0, 10), steps) / 100;
-  return computeRisk({ portfolio, benchmark, riskFreeAnnual: rf });
-}
-
 export type ValuedTrade = {
   _id: string;
   symbol: string;
@@ -1588,33 +1483,6 @@ export async function getPmexOverview(endYear?: number): Promise<PmexOverview> {
   return { trades, settings, summary, years, refs };
 }
 
-export type Mover = { symbol: string; price: number; prevClose: number; changePct: number };
-
-async function _getTodaysMovers(): Promise<{ gainers: Mover[]; losers: Mover[] }> {
-  return cachedSnapshot("page:todaysMovers", 90 * 60 * 1000, computeTodaysMovers);
-}
-
-async function computeTodaysMovers(): Promise<{ gainers: Mover[]; losers: Mover[] }> {
-  const holdings = await getAllHoldings();
-  const active = holdings.filter((h) => (h.currentShares ?? 0) > 0);
-  // One cache-first load for every held name (the portal is not asked once per symbol).
-  const { eodBarsCached } = await import("@/lib/timeseries/eod-cache");
-  const bars = await eodBarsCached(active.map((h) => h.symbol));
-  const movers: Mover[] = [];
-  for (const h of active) {
-    const eod = bars.get(h.symbol);
-    if (!eod || eod.length < 2) continue;
-    const price = eod[eod.length - 1].close;
-    const prevClose = eod[eod.length - 2].close;
-    if (prevClose > 0) movers.push({ symbol: h.symbol, price, prevClose, changePct: price / prevClose - 1 });
-  }
-  const sorted = [...movers].sort((a, b) => b.changePct - a.changePct);
-  return {
-    gainers: sorted.filter((m) => m.changePct > 0).slice(0, 3),
-    losers: sorted.filter((m) => m.changePct < 0).reverse().slice(0, 3),
-  };
-}
-
 export const checkDataAvailability = cache(_checkDataAvailability);
 
 export const getAllTransactions = cache(_getAllTransactions);
@@ -1625,49 +1493,17 @@ export const getNetWorth = cache(_getNetWorth);
 
 export const getAppSettings = cache(_getAppSettings);
 
-export const getRiskMetrics = cache(_getRiskMetrics);
-
-export const getTodaysMovers = cache(_getTodaysMovers);
-
-// --- Sparklines -------------------------------------------------------------
-// A 90-day close series per symbol, thinned to ~40 points, for the trend
-// glyphs on the holdings table. Prices are GLOBAL, so this caches unprefixed
-// and is shared by every account.
-//
-// Cached hard, because the holdings page is the most-visited screen in the app
-// and it must not wait on a dozen round-trips to the exchange to draw a 60px
-// picture. A miss returns what it has — a table with no sparklines is a table;
-// a table that takes eight seconds is not.
-const SPARKLINE_KEY = "sparklines";
-const SPARKLINE_TTL_MS = 6 * 60 * 60 * 1000;
-
+// The trend line on the holdings table: the last 90 closes of each name,
+// thinned to about 40 points, which is more than 60 pixels can show.
 export async function getSparklines(symbols: string[]): Promise<Record<string, number[]>> {
-  if (symbols.length === 0) return {};
-  try {
-    const snap = await getFeedSnapshot<Record<string, number[]>>(SPARKLINE_KEY);
-    const age = snap.updatedAt ? Date.now() - new Date(snap.updatedAt).getTime() : Infinity;
-    const have = snap.data ?? {};
-    const missing = symbols.filter((s) => !have[s]);
-    if (age < SPARKLINE_TTL_MS && missing.length === 0) return have;
-
-    const series = await fetchManyEod(symbols, 4);
-    const next: Record<string, number[]> = { ...have };
-    for (const s of symbols) {
-      const pts = series.get(s) ?? [];
-      if (pts.length === 0) continue; // keep the previous curve rather than blanking it
-      const closes = pts.slice(-90).map((p) => p.close);
-      // Thin to ~40 points: more than that is invisible at 60px wide and only
-      // makes the payload bigger.
-      const step = Math.max(1, Math.ceil(closes.length / 40));
-      next[s] = closes.filter((_, i) => i % step === 0);
-    }
-    await saveFeedSnapshot(SPARKLINE_KEY, next, "ok", `${Object.keys(next).length} symbols`).catch(() => {});
-    return next;
-  } catch {
-    return {};
+  const out: Record<string, number[]> = {};
+  for (const [s, bars] of await recentBars(symbols).catch(() => new Map<string, EodBar[]>())) {
+    const closes = bars.slice(-90).map((b) => b.close);
+    const step = Math.max(1, Math.ceil(closes.length / 40));
+    out[s] = closes.filter((_, i) => (closes.length - 1 - i) % step === 0); // the last close is always on it
   }
+  return out;
 }
-
 
 export const getAllHoldings = cache(_getAllHoldings);
 // These three were each running TWICE per request: the page calls them and

@@ -107,6 +107,24 @@ export function inTradeOrder<T extends Ordered>(txs: T[]): T[] {
   return out;
 }
 
+// Whether one share's trades hold a sale of more than there was to sell.
+// (The position itself never goes under nought: such a sale is cut short.)
+export function oversold(txs: Ordered[]): boolean {
+  let held = 0;
+  for (const t of inTradeOrder(txs)) {
+    const n = Math.abs(Number(t.shares) || 0);
+    if (t.type === "BUY" || t.type === "RIGHT" || t.type === "BONUS") held += n;
+    else if (t.type === "SPLIT") {
+      const [a, b] = String(t.ratio ?? "").split(":").map((x) => Number(x.trim()));
+      if (a && b) held *= b / a;
+    } else if (t.type === "SELL") {
+      if (n > held + 1e-6) return true;
+      held -= n;
+    }
+  }
+  return false;
+}
+
 export function deriveFromTransactions(txs: Transaction[]): HoldingDerived {
   const s = empty();
   for (const tx of inTradeOrder(txs)) step(s, tx);

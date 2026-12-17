@@ -1,6 +1,6 @@
 import { cache } from "react";
 import symbols from "@/lib/psx-symbols.json";
-import { sectorKey, displaySector } from "@/lib/calculations/sector-weights";
+import { sectorKey, displaySector } from "@/lib/calculations/sectors";
 
 // Every share the exchange lists, with its name and sector: ETFs and rights
 // lines left out, a blank sector as "Other".

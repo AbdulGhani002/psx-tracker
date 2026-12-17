@@ -71,6 +71,7 @@ const AppSettingsSchema = new Schema(
     alertBoardMeetings: { type: Boolean, default: true }, // a held name's board meeting, up to a week ahead
     alertWeeklyDigest: { type: Boolean, default: true }, // the Friday portfolio digest
     telegramQuant: { type: Boolean, default: true }, // the model's daily charts and next-day read
+    telegramTrades: { type: Boolean, default: true }, // trades and broker PDFs sent to the bot (lib/telegram)
     announceEmailTo: { type: String, default: "" }, // blank: the verified account email
     // The strategy page (lib/strategy/plan.ts): how much risk, for how long,
     // and the day of the month the rates are entered (Telegram reminds).
@@ -128,6 +129,7 @@ export const DEFAULT_SETTINGS = {
   alertBoardMeetings: true,
   alertWeeklyDigest: true,
   telegramQuant: true,
+  telegramTrades: true,
   strategyRisk: "balanced" as string,
   strategyHorizon: "long" as string,
   ratesDay: 1,

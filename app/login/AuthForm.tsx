@@ -56,8 +56,9 @@ export function AuthForm({ siteKey }: { siteKey?: string }) {
     if (!email) return setError("Enter your email first, then tap 'Forgot password'.");
     setBusy(true);
     setError(null);
-    await fetch("/api/auth/forgot-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) }).catch(() => {});
-    setForgotSent(true);
+    const res = await fetch("/api/auth/forgot-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) }).catch(() => null);
+    if (res?.ok) setForgotSent(true);
+    else setError((await res?.json().catch(() => null))?.error ?? "Network error. Try again.");
     setBusy(false);
   }
 
@@ -77,7 +78,7 @@ export function AuthForm({ siteKey }: { siteKey?: string }) {
 
         {forgotSent ? (
           <div className="text-[13px] text-center p-2">
-            If an account exists for <strong>{email}</strong>, we&apos;ve sent a password-reset link. Check your inbox.
+            If <strong>{email}</strong> has an account, a link to set a new password is on its way to its Telegram chat, or by email if it has none.
             <div className="mt-3"><button className="text-[12px] link-underline" onClick={() => setForgotSent(false)}>Back</button></div>
           </div>
         ) : (

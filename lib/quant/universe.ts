@@ -1,15 +1,15 @@
 // Which names the network learns from, and their bars.
 //
-// The KSE-100 membership comes from the PSX market-watch page, the same feed
-// the rest of the app uses for index membership. If that page is down, the
+// The KSE-100 membership comes from the exchange's index page, the same copy
+// the rest of the app uses for index membership. If that is missing, the
 // list below (the membership on 9 September 2026) stands in, because a
 // training run that silently shrank to ten names would be worse than one that
 // used a slightly stale hundred.
 
-import { fetchMarketWatch, isInIndex } from "@/lib/prices/marketwatch";
+import { indexMembers } from "@/lib/prices/index-members";
 import { fetchEodBars, type EodBar } from "@/lib/timeseries/psx-eod";
 
-export const KSE100_FALLBACK: string[] = [
+const KSE100_FALLBACK: string[] = [
   "ABOT", "AHCL", "AIRLINK", "AKBL", "APL", "ATLH", "ATRL", "BAFL", "BNWM", "BOP", "CHCC", "CNERGY", "COLG", "CPHL", "DCR",
   "DGKC", "EFERT", "ENGROH", "FABL", "FATIMA", "FCCL", "FFC", "FFL", "FHAM", "GADT", "GAL", "GHGL", "GHNI", "HBL", "HCAR",
   "HGFA", "HINOON", "HMB", "HUBC", "HUMNL", "IBFL", "ILP", "INDU", "INIL", "ISL", "JDWS", "JVDC", "KAPCO", "KEL", "KOHC",
@@ -20,17 +20,9 @@ export const KSE100_FALLBACK: string[] = [
 
 export const TRAIN_INDICES = ["KSE100", "KMI30", "KSE30"];
 
-export async function kse100Symbols(): Promise<{ symbols: string[]; source: "marketwatch" | "fallback" }> {
-  try {
-    const m = await fetchMarketWatch();
-    if (m) {
-      const symbols = [...m.values()].filter((r) => isInIndex(r, "KSE100")).map((r) => r.symbol).sort();
-      if (symbols.length >= 60) return { symbols, source: "marketwatch" };
-    }
-  } catch {
-    /* fall through */
-  }
-  return { symbols: [...KSE100_FALLBACK], source: "fallback" };
+export async function kse100Symbols(): Promise<{ symbols: string[]; source: "index page" | "fallback" }> {
+  const symbols = [...((await indexMembers(["KSE100"])).get("KSE100") ?? [])].sort();
+  return symbols.length >= 60 ? { symbols, source: "index page" } : { symbols: [...KSE100_FALLBACK], source: "fallback" };
 }
 
 // Bars are fetched once and kept by whoever is running: the training job on

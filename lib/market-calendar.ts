@@ -4,6 +4,7 @@ import { FeedSnapshotModel, MarketEventModel } from "@/lib/models";
 import { getTbillAuctions } from "@/lib/feeds/tbill-auctions";
 import { htmlText } from "@/lib/feeds/tbill-parse";
 import { auctionEvents, chartDecisions, mergeEvents, missedMpc, mpcFromHeadline, mpcFromSchedule, policyDecisionFrom, policyDecisionHeadline, ruleEvents, type CalEvent } from "@/lib/calculations/market-calendar";
+import { MPC_KEY } from "@/lib/data";
 import { keepPolicyStep } from "@/lib/market-history";
 
 // The market's dates, filled by the app (lib/calculations/market-calendar):
@@ -19,7 +20,6 @@ import { keepPolicyStep } from "@/lib/market-history";
 // (lib/market-history).
 
 const RULE_KINDS = new Set(["expiry", "cpi", "results", "index", "auction"]);
-const MPC_KEY = "mpc:mettis";
 const EVERY_MS = 6 * 3600_000;
 const MPC_DAY_MS = 3600_000;
 const LISTS = ["https://mettisglobal.news/Economy", "https://mettisglobal.news/Fixedincome"];

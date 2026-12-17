@@ -1,13 +1,7 @@
 import "server-only";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { existsSync } from "node:fs";
-import { mkdtemp, writeFile, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { extractText, getDocumentProxy } from "unpdf";
 import { connectDb } from "@/lib/db";
 import { AnnouncementModel, BuyListModel, FundamentalModel, HoldingModel } from "@/lib/models";
+import { canOcr, ocrPage, pageTexts } from "@/lib/pdf/letter-pages";
 import { fetchBoardFile, type BoardFile } from "@/lib/calculations/announcements";
 import { isDividendLetter, mergeLetterPayout, parsePayoutLetter, type StoredPayout } from "@/lib/calculations/payout-letter";
 
@@ -20,44 +14,25 @@ import { isDividendLetter, mergeLetterPayout, parsePayoutLetter, type StoredPayo
 // both read that list. Each letter is read once; what was found is kept on
 // the announcement.
 
-const pExec = promisify(execFile);
-const PDFTOPPM = process.env.PDFTOPPM_BIN ?? "/usr/bin/pdftoppm";
-const TESSERACT = process.env.TESSERACT_BIN ?? "/usr/bin/tesseract";
 const KINDS = ["results", "payout", "agm"];
 
 // The first pages are the letter itself; the later ones (to 20) are read for
 // the book closure only, as the statements behind a results letter repeat
 // earlier dividends.
 async function pdfText(bytes: Buffer, pages = 3): Promise<{ first: string; rest: string }> {
-  try {
-    const pdf = await getDocumentProxy(new Uint8Array(bytes));
-    const { text } = await extractText(pdf, { mergePages: false });
-    const all = Array.isArray(text) ? text : [String(text ?? "")];
-    return { first: all.slice(0, pages).join("\n"), rest: all.slice(pages, 20).join("\n") };
-  } catch {
-    return { first: "", rest: "" };
-  }
+  const all = await pageTexts(bytes);
+  return { first: all.slice(0, pages).join("\n"), rest: all.slice(pages, 20).join("\n") };
 }
 
 // A scanned letter: its first pages through OCR, when the tools are there.
 async function ocrText(bytes: Buffer, pages = 3): Promise<string | null> {
-  if (!existsSync(PDFTOPPM) || !existsSync(TESSERACT)) return null;
-  const dir = await mkdtemp(join(tmpdir(), "psx-letter-"));
-  try {
-    const pdf = join(dir, "letter.pdf");
-    await writeFile(pdf, bytes);
-    await pExec(PDFTOPPM, ["-r", "200", "-gray", "-f", "1", "-l", String(pages), "-png", pdf, join(dir, "page")], { timeout: 180_000 });
-    let out = "";
-    for (const f of (await readdir(dir)).filter((x) => x.startsWith("page") && x.endsWith(".png")).sort()) {
-      const { stdout } = await pExec(TESSERACT, [join(dir, f), "-", "--psm", "4"], { timeout: 180_000, maxBuffer: 8 << 20 });
-      out += `${stdout}\n`;
-    }
-    return out;
-  } catch {
-    return null;
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  const count = Math.min(pages, (await pageTexts(bytes)).length || pages);
+  const out: string[] = [];
+  for (let n = 1; n <= count; n++) {
+    const t = await ocrPage(bytes, n);
+    if (t != null) out.push(t);
   }
+  return out.length > 0 ? out.join("\n") : null;
 }
 
 const pkDay = (d: Date) => new Date(d.getTime() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -91,10 +66,10 @@ export async function readPayoutLetters(opts: { files?: Map<string, BoardFile | 
     }
     if (done >= (opts.limit ?? 4)) break;
     done++;
-    let file = opts.files?.get(a.pdfPath) ?? null;
+    let file = opts.files?.get(a.annId) ?? null;
     if (!file) {
       file = await fetchBoardFile(a.pdfPath);
-      opts.files?.set(a.pdfPath, file);
+      opts.files?.set(a.annId, file);
     }
     if (!file) {
       const attempts = Number(a.payoutRead?.attempts ?? 0) + 1;
@@ -129,5 +104,5 @@ export async function readPayoutLetters(opts: { files?: Map<string, BoardFile | 
     await AnnouncementModel.updateOne({ _id: a._id }, { $set: { payoutRead: { status, method, attempts, at: new Date(), cycle: r?.cycle ?? "", pct: r?.pctOfFace ?? null, rs: r?.rsPerShare ?? null, faceValue: r?.faceValue ?? null, bookClosure: r?.bookClosure ?? null, bookClosureEnd: r?.bookClosureEnd ?? null } } });
     read.push({ symbol: a.symbol, title: a.title, status, method, pct: r?.pctOfFace ?? null, rs: r?.rsPerShare ?? null, cycle: r?.cycle ?? "", bookClosure: r?.bookClosure ?? null });
   }
-  return { read, ocr: existsSync(PDFTOPPM) && existsSync(TESSERACT) };
+  return { read, ocr: canOcr() };
 }

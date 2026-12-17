@@ -409,7 +409,7 @@ export default async function HoldingDetail(props: Props) {
         number="10"
         title="Sell discipline"
         display={disc && disc.fired.length > 0 ? `${disc.fired.length} of your rules ${disc.fired.length === 1 ? "has" : "have"} fired.` : "The exit, pre-committed."}
-        description="A position you would not buy today at today's price is a position held by inertia. Set YOUR fair-value band, falsifiable invalidators and stops — the engine checks them without emotion and the Decisions page nags until you act or log a conscious hold."
+        description="A position you would not buy today at today's price is a position held by inertia. Set your fair-value band, what would prove you wrong, and stops. Telegram reminds you each week while one fires."
       >
         <SellPlanPanel
           symbol={symbol}

@@ -5,7 +5,7 @@ import { getAllTransactions, getAppSettings } from "@/lib/data";
 import { latestCloses, loadStoredBars, pktToday } from "@/lib/quant/sheet-bars";
 import { closeOn, type Close } from "./fy-extra";
 import { reviewSale, type Payout, type SaleReview } from "./sale-review";
-import { dueNotes, isReason, noteMessage, type NoteTrade } from "@/lib/notes/reminders";
+import { dueNotes, noteMessage, reasonOf, type NoteTrade } from "@/lib/notes/reminders";
 
 // Looking back at trades: each sale against what its shares would be worth
 // today (the Trades tab), and the reasons typed on buys and sales with what
@@ -49,8 +49,11 @@ export type NoteReview = NoteTrade & { since: { price: number; changePct: number
 
 const noteTrades = (txs: Awaited<ReturnType<typeof getAllTransactions>>, symbol?: string): NoteTrade[] =>
   txs
-    .filter((t) => (t.type === "BUY" || t.type === "SELL") && (!symbol || t.symbol === symbol) && isReason(t.notes ?? ""))
-    .map((t) => ({ id: String(t._id), symbol: t.symbol, type: t.type as "BUY" | "SELL", date: day(t.date), price: t.pricePerShare, note: String(t.notes) }));
+    .filter((t) => (t.type === "BUY" || t.type === "SELL") && (!symbol || t.symbol === symbol))
+    .flatMap((t) => {
+      const note = reasonOf(t.notes);
+      return note ? [{ id: String(t._id), symbol: t.symbol, type: t.type as "BUY" | "SELL", date: day(t.date), price: t.pricePerShare, note }] : [];
+    });
 
 export async function getNoteReviews(symbol: string): Promise<NoteReview[]> {
   const trades = noteTrades(await getAllTransactions(), symbol);

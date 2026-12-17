@@ -4,6 +4,8 @@ import { StubFetcher } from "./stub";
 import { PSXScraperFetcher } from "./scraper";
 import { isMarketHoursNow, type CompanyInfo, type PriceFetcher, type PriceQuote } from "./types";
 import { listings } from "@/lib/listings";
+import { recentBars } from "@/lib/timeseries/eod-cache";
+import type { EodBar } from "@/lib/timeseries/psx-eod";
 
 export type { PriceQuote, CompanyInfo } from "./types";
 
@@ -26,7 +28,7 @@ async function readLatestBatch(symbols: string[]): Promise<Map<string, PriceQuot
   if (upper.length === 0) return m;
   const rows: any[] = await PriceSnapshotModel.aggregate([
     { $match: { symbol: { $in: upper } } },
-    { $sort: { timestamp: -1 } },
+    { $sort: { symbol: 1, timestamp: -1 } }, // in the order of the index, so only each name's newest is read
     { $group: { _id: "$symbol", price: { $first: "$price" }, timestamp: { $first: "$timestamp" }, source: { $first: "$source" }, asOf: { $first: "$asOf" } } },
   ]);
   for (const r of rows) m.set(r._id, { symbol: r._id, price: r.price, timestamp: new Date(r.timestamp), source: r.source, asOf: r.asOf || undefined });
@@ -93,18 +95,13 @@ export async function getPrices(symbols: string[]): Promise<Map<string, number>>
       out.set(sym, quote.price);
       try { await writeSnapshot(quote); } catch { /* swallow */ }
     }
-    // Anything the portal would not give: the last close from the bars the
-    // laptop pushes each weekday, if it is newer than the snapshot; else the
-    // last snapshot. After the close those are the same number.
+    // Anything the portal would not give: the last close of the series kept
+    // from the exchange's closing file, if it is newer than the snapshot;
+    // else the last snapshot. After the close those are the same number.
     const missing = stale.filter((s) => !out.has(s));
     if (missing.length > 0) {
-      let bars = new Map<string, Array<{ date: string; close: number }>>();
-      try {
-        const { eodBarsCached } = await import("@/lib/timeseries/eod-cache");
-        bars = (await eodBarsCached(missing)) as any;
-      } catch {
-        /* the bars are a fallback, not a requirement */
-      }
+      // The series are a fallback, not a requirement.
+      const bars = await recentBars(missing, 1).catch(() => new Map<string, EodBar[]>());
       for (const sym of missing) {
         const cached = cache.get(sym);
         const b = bars.get(sym);

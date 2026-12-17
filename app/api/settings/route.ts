@@ -3,6 +3,7 @@ import { uid } from "@/lib/auth/uid";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { AppSettingsModel } from "@/lib/models";
+import { ensureHook } from "@/lib/telegram/hook";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,7 @@ const patchSchema = z.object({
   alertBoardMeetings: z.boolean().optional(),
   alertWeeklyDigest: z.boolean().optional(),
   telegramQuant: z.boolean().optional(),
+  telegramTrades: z.boolean().optional(),
   strategyRisk: z.enum(["defensive", "balanced", "aggressive"]).optional(),
   strategyHorizon: z.enum(["short", "medium", "long"]).optional(),
   ratesDay: z.number().int().min(1).max(28).optional(),
@@ -80,12 +82,14 @@ export async function PATCH(req: NextRequest) {
     if (!update.telegramChatId) delete update.telegramChatId;
     await connectDb();
     const u = await uid();
-    const doc = await AppSettingsModel.findOneAndUpdate({ userId: u }, { ...update, userId: u, key: u }, {
+    const doc: any = await AppSettingsModel.findOneAndUpdate({ userId: u }, { ...update, userId: u, key: u }, {
       new: true,
       upsert: true,
       setDefaultsOnInsert: true,
     }).lean();
-    return NextResponse.json(sanitize(doc));
+    // The bot listens for trades, or stops, as soon as it is saved.
+    const hook = doc?.telegramBotToken && doc?.telegramChatId ? await ensureHook(doc.telegramBotToken, doc.telegramTrades !== false).catch(() => null) : null;
+    return NextResponse.json({ ...sanitize(doc), ...(hook && !hook.ok ? { telegramProblem: hook.detail ?? "Telegram did not answer" } : {}) });
   } catch (err) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: "invalid", issues: err.issues }, { status: 400 });

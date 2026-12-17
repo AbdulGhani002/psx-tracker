@@ -269,6 +269,23 @@ export function scoreBreadth(advancePct: number, sessions: number): { score: num
   return { score, reading: `${p.toFixed(0)}% of moving KSE-100 names advancing${over}` };
 }
 
+export type BreadthPoint = { date: string; advancePct: number; moved: number };
+
+// Breadth of each session after the first of `days`, from each name's closes
+// by date. One with fewer than `atLeast` names moving says nothing.
+export function breadthBySession(days: string[], closes: Array<Map<string, number>>, atLeast = 20): BreadthPoint[] {
+  return days.slice(1).flatMap((date, i) => {
+    let up = 0, moved = 0;
+    for (const c of closes) {
+      const now = c.get(date), before = c.get(days[i]);
+      if (now == null || before == null || now === before) continue;
+      moved++;
+      if (now > before) up++;
+    }
+    return moved >= atLeast ? [{ date, advancePct: (up / moved) * 100, moved }] : [];
+  });
+}
+
 function clamp(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(-2, Math.min(2, v));

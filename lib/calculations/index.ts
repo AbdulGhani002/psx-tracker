@@ -38,7 +38,6 @@ export {
 } from "./rebalance";
 export { valueSavings, valueFund, type SavingsValuation, type FundValuation } from "./assets";
 export { type TaxSettings } from "./tax";
-export { computeRisk, maxDrawdown, type RiskMetrics } from "./risk";
 export { valueTrade, type TradeValuation, type CommodityTradeInput } from "./pmex";
 export { summarisePmexAccount, costDragRatio, type PmexAccountSummary, type PmexMovement, type PmexMovementKind, type PmexSessionPl } from "./pmex-account";
 export {

@@ -83,6 +83,8 @@ const old = withNewerSteps(record, [{ from: "2026-07-16", rate: 11.5, src: "live
 check("older or equal word adds nothing", old.steps.length === 4 && old.steps[0].from === "2026-10-27" && old.src === null, old);
 const later = withNewerSteps(record, [{ from: "2026-12-01", rate: 12, src: "monthly" }, { from: "2027-02-01", rate: 11, src: "monthly" }]);
 check("a later change is added, newest first", later.steps[0].from === "2027-02-01" && later.steps[0].rate === 11 && later.steps.length === 5 && later.src === "monthly", later.steps.slice(0, 2));
+const typed = [{ from: "2026-11-01", rate: 12.5, src: "monthly" }];
+check("a month's rate stands until a later decision is read, and that one settles it", withNewerSteps(record, typed, "2026-10-26").steps[0].rate === 12.5 && withNewerSteps(record, typed, "2026-12-14").steps.length === 4 && withNewerSteps(record, [...typed, { from: "2027-02-01", rate: 11, src: "monthly" }], "2026-12-14").steps[0].rate === 11);
 check("in force: the old rate on the day, the new one the day after", policyRateOn("2026-10-26", record) === 11.5 && policyRateOn("2026-10-27", record) === 12 && policyRateOn("2026-04-24", record) === 10.5);
 
 console.log(`\n${pass} passed, ${fail} failed`);

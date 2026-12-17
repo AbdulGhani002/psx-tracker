@@ -33,6 +33,22 @@ const BalanceSheetSchema = new Schema(
   { _id: false }
 );
 
+// Results by period, from the Quarterly and Annual tables or the letter
+// (lib/calculations/results.ts). quarter 4 is the whole year; profit and
+// sales in thousands.
+const ResultSchema = new Schema(
+  {
+    fiscalYear: { type: Number, required: true },
+    quarter: { type: Number, required: true },
+    profit: { type: Number, default: null },
+    eps: { type: Number, default: null },
+    sales: { type: Number, default: null },
+    source: { type: String, default: "psx" }, // psx | letter
+    seenAt: { type: String, default: null }, // ISO; null for what was there at the first reading
+  },
+  { _id: false }
+);
+
 const PayoutSchema = new Schema(
   {
     date: { type: String, default: null }, // ISO; announcement date
@@ -51,6 +67,7 @@ const FundamentalSchema = new Schema(
     faceValue: { type: Number, default: 10 },
     sector: { type: String, default: "" }, // PSX sector name (for market sector weights)
     annual: { type: [AnnualSchema], default: [] },
+    results: { type: [ResultSchema], default: [] }, // newest first
     latestEps: { type: Number, default: null },
     epsGrowthPct: { type: Number, default: null },
     // Richer fundamentals for sector-aware valuation + display.

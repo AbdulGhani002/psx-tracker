@@ -47,6 +47,7 @@ type Settings = {
   alertBoardMeetings?: boolean;
   alertWeeklyDigest?: boolean;
   telegramQuant?: boolean;
+  telegramTrades?: boolean;
   strategyRisk?: string;
   strategyHorizon?: string;
   ratesDay?: number;
@@ -110,6 +111,8 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
       });
       if (res.ok) {
         setSavedAt(Date.now());
+        const d = await res.json().catch(() => ({}));
+        setTestMsg(d?.telegramProblem ? { ok: false, text: `The bot cannot take trades: ${d.telegramProblem}` } : null);
         router.refresh();
       }
     } finally {
@@ -177,9 +180,12 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
         </div>
         {testMsg && <div className="text-[12px] mt-2" style={{ color: testMsg.ok ? "var(--positive)" : "var(--negative)" }}>{testMsg.text}</div>}
 
+        <div className="text-[13px] font-medium mt-5 mb-2">What you can send the bot</div>
+        <Toggle label="Trades and payments" value={s.telegramTrades ?? true} onChange={(v) => set("telegramTrades", v)} hint={'In that chat, type "MEBL 50 543.92", "sell MEBL 50 550" or "deposit 200000", or send the broker\'s cashbook or confirmation PDF. It shows what it will add and waits for you to tap Add.'} />
+
         <div className="text-[13px] font-medium mt-5 mb-2">What the bot sends</div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
-          <Toggle label="Board meetings" value={s.alertBoardMeetings ?? true} onChange={(v) => set("alertBoardMeetings", v)} hint="A held company's board meeting, up to a week ahead." />
+          <Toggle label="Board meetings and results" value={s.alertBoardMeetings ?? true} onChange={(v) => set("alertBoardMeetings", v)} hint="A held company's board meeting up to a week ahead, then its profit and EPS against the year before." />
           <Toggle label="Weekly portfolio digest" value={s.alertWeeklyDigest ?? true} onChange={(v) => set("alertWeeklyDigest", v)} hint="Friday: net worth, unrealised, XIRR, best and worst." />
           <Toggle label="Your lists and rules" value={s.alertLists ?? true} onChange={(v) => set("alertLists", v)} hint="Buy list and price rules when a price is reached, and Friday's index levels." />
           <Toggle label="Market and plan alerts" value={s.alertPrices ?? true} onChange={(v) => set("alertPrices", v)} hint="Rebalance drift, foreign flows, KMI changes, sell discipline." />
@@ -193,12 +199,12 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
       <div className="mt-6 pt-4 border-t border-rule">
         <div className="text-[14px] font-semibold">Strategy</div>
         <p className="text-[12.5px] text-muted mt-1 mb-3">
-          For the Strategy page. Telegram reminds you to enter rates on the day set here.
+          For the weekly plan and the KSE-100 step alerts. Telegram reminds you to enter rates on the day set here.
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
           <div>
             <div className="text-[13px] font-medium">Risk</div>
-            <div className="seg mt-1.5">
+            <div className="seg mt-1.5 flex-wrap">
               {(["defensive", "balanced", "aggressive"] as const).map((k) => (
                 <button key={k} type="button" data-active={(s.strategyRisk ?? "balanced") === k} onClick={() => set("strategyRisk", k)}>
                   {k === "defensive" ? "Defensive" : k === "balanced" ? "Balanced" : "Aggressive"}
@@ -209,7 +215,7 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
           </div>
           <div>
             <div className="text-[13px] font-medium">Horizon</div>
-            <div className="seg mt-1.5">
+            <div className="seg mt-1.5 flex-wrap">
               {(["short", "medium", "long"] as const).map((k) => (
                 <button key={k} type="button" data-active={(s.strategyHorizon ?? "long") === k} onClick={() => set("strategyHorizon", k)}>
                   {k === "short" ? "Under a year" : k === "medium" ? "1 to 3 years" : "3 to 5 years+"}
@@ -232,7 +238,7 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
           <Toggle label="Record bonus shares" value={s.autoBonus ?? true} onChange={(v) => set("autoBonus", v)} hint="Whole shares only; the fraction is paid in cash by the company." />
           <div>
             <div className="text-[13px] font-medium">Zakat on dividends</div>
-            <div className="seg mt-1.5">
+            <div className="seg mt-1.5 flex-wrap">
               <button type="button" data-active={(s.zakatOnDividends ?? "none") === "none"} onClick={() => set("zakatOnDividends", "none")}>None (declaration filed)</button>
               <button type="button" data-active={s.zakatOnDividends === "paidUp"} onClick={() => set("zakatOnDividends", "paidUp")}>2.5% of paid-up value</button>
             </div>
@@ -249,7 +255,7 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
           <div>
             <div className="text-[13px] font-medium">Send to Telegram</div>
-            <div className="seg mt-1.5">
+            <div className="seg mt-1.5 flex-wrap">
               {ANNOUNCE_LEVELS.map((l) => (
                 <button key={l.value} type="button" data-active={(s.announceTelegramLevel ?? "key") === l.value} onClick={() => set("announceTelegramLevel", l.value)}>{l.label}</button>
               ))}
@@ -258,7 +264,7 @@ export function AppSettingsManager({ initial, telegramConfigured }: { initial: S
           </div>
           <div>
             <div className="text-[13px] font-medium">Send by email</div>
-            <div className="seg mt-1.5">
+            <div className="seg mt-1.5 flex-wrap">
               {ANNOUNCE_LEVELS.map((l) => (
                 <button key={l.value} type="button" data-active={(s.announceEmailLevel ?? "all") === l.value} onClick={() => set("announceEmailLevel", l.value)}>{l.label}</button>
               ))}

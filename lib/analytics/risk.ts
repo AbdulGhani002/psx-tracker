@@ -7,7 +7,7 @@
 import "server-only";
 import { cache } from "react";
 import { getPortfolioSummary } from "@/lib/data";
-import { eodBarsCached } from "@/lib/timeseries/eod-cache";
+import { eodBarsCached, recentBars } from "@/lib/timeseries/eod-cache";
 
 export type NameRisk = {
   symbol: string;
@@ -93,8 +93,8 @@ async function _getRisk(): Promise<RiskView | null> {
   const held = summary.positions.filter((p) => p.shares > 0 && p.priceKnown && p.marketValue > 0);
   if (held.length === 0) return null;
   const symbols = held.map((p) => p.symbol);
-  const bars = await eodBarsCached(["KSE100", ...symbols]);
-  const kse = bars.get("KSE100") ?? [];
+  const [index, bars] = await Promise.all([eodBarsCached(["KSE100"]), recentBars(symbols)]);
+  const kse = index.get("KSE100") ?? [];
   if (kse.length < 60) return null;
   // The common calendar: the KSE-100's last 250 sessions.
   const days = kse.slice(-251).map((b) => b.date);

@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { cronAuthorised } from "@/lib/auth/cron";
-import { saveFeedSnapshot, warmPageCaches, getAllUserIds, refreshAllFundYields, refreshSbpRates, refreshInflation } from "@/lib/data";
+import { saveFeedSnapshot, getShariahStatus, getAllUserIds, refreshAllFundYields, refreshSbpRates, refreshInflation } from "@/lib/data";
 import { runAsUser } from "@/lib/auth/current-user";
-import { buildKse100SectorWeights, SECTOR_WEIGHTS_KEY } from "@/lib/feeds/sector-weights";
 import { computeBenchmark, benchmarkKey, BENCHMARK_RANGES } from "@/lib/feeds/benchmark";
 import { getAutoSignalsCached } from "@/lib/feeds/regime";
 import { refreshTbillAuctions } from "@/lib/feeds/tbill-auctions";
@@ -11,7 +10,7 @@ import { rollDeposits } from "@/lib/fixed-income/roll";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 300; // first run fetches ~97 company pages
+export const maxDuration = 300;
 
 // Scheduled timer hits this. Recomputes heavy datasets in the background and
 // stores ONE latest snapshot per key, so the UI serves them instantly. Each
@@ -22,17 +21,6 @@ export async function POST() {
   // is a trivial DoS on a shared box. See lib/auth/cron.ts.
   if (!(await cronAuthorised())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const report: Record<string, unknown> = {};
-
-  // KSE-100 sector weights (market-cap weighting from free PSX data).
-  try {
-    const snap = await buildKse100SectorWeights();
-    await saveFeedSnapshot(SECTOR_WEIGHTS_KEY, snap, "ok", `${snap.priced}/${snap.members} members priced`);
-    report[SECTOR_WEIGHTS_KEY] = { status: "ok", members: snap.members, priced: snap.priced, sectors: snap.sectors.length, missing: snap.missing.length };
-  } catch (e) {
-    const note = String(e).slice(0, 200);
-    await saveFeedSnapshot(SECTOR_WEIGHTS_KEY, null, "error", note).catch(() => {});
-    report[SECTOR_WEIGHTS_KEY] = { status: "error", note };
-  }
 
   // Mutual-fund yields: re-fetch each fund's published MUFAP returns once a day
   // (the hourly timer calls this, but it only re-fetches after ~20h) and keep
@@ -83,10 +71,7 @@ export async function POST() {
     report.inflation = { status: "error", note: String(e).slice(0, 200) };
   }
 
-  // Market regime signals. Global data, and the only one here that MUST run on
-  // a schedule rather than on page load: breadth is a running average of daily
-  // advance counts, and PSX publishes only today. A day nobody opens the app is
-  // a day of breadth lost forever, so the cron is what actually collects it.
+  // Market regime signals. Global data.
   try {
     const auto = await getAutoSignalsCached(true);
     report.regime = auto.data
@@ -96,14 +81,14 @@ export async function POST() {
     report.regime = { status: "error", note: String(e).slice(0, 200) };
   }
 
-  // Per-user warming: for every account, warm its page aggregates + its three
+  // Per-user warming: for every account, its Shariah view and its
   // benchmark ranges, scoped via runAsUser so each user's caches stay isolated.
   const userIds = await getAllUserIds().catch(() => []);
   let warmed = 0;
   for (const uid of userIds) {
     try {
       await runAsUser(uid, async () => {
-        await warmPageCaches();
+        await getShariahStatus().catch(() => null);
         for (const range of BENCHMARK_RANGES) {
           try {
             const series = await computeBenchmark(range);

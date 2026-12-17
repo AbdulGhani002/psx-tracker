@@ -35,6 +35,8 @@ const AnnouncementSchema = new Schema(
     // What lib/payout-letters.ts read from the letter: a dividend, its book
     // closure, none, or that it could not be read.
     payoutRead: { type: Schema.Types.Mixed, default: undefined },
+    // Whether lib/results.ts found the profit and EPS in a results letter.
+    resultRead: { type: Schema.Types.Mixed, default: undefined },
   },
   { timestamps: true }
 );

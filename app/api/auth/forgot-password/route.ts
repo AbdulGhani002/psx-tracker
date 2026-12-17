@@ -1,25 +1,30 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { connectDb } from "@/lib/db";
-import { UserModel } from "@/lib/models";
-import { randomToken } from "@/lib/auth/password";
-import { sendEmail, appOrigin, resetEmailHtml } from "@/lib/auth/mailer";
+import { sendResetLink } from "@/lib/auth/reset";
+import { Throttle, clientIp } from "@/lib/auth/throttle";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const asked = new Throttle(6);
+
+// The answer is the same, and as fast, whether or not the email has an
+// account: the link is sent after it.
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => ({}) as Record<string, unknown>);
-  const email = String((body as any).email ?? "").toLowerCase().trim();
-  await connectDb();
-  const user = email ? await UserModel.findOne({ email }) : null;
-  if (user) {
-    const tok = randomToken();
-    user.resetToken = tok;
-    user.resetTokenExp = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-    await user.save().catch(() => {});
-    const link = `${appOrigin()}/reset-password?token=${tok}`;
-    await sendEmail(email, "Reset your password · PSX Portfolio", resetEmailHtml(link)).catch(() => {});
-  }
-  // Always succeed — never reveal whether an email is registered.
+  const ip = clientIp(req);
+  const wait = asked.blocked(ip);
+  if (wait) return NextResponse.json({ error: "Too many requests. Try again later." }, { status: 429, headers: { "Retry-After": String(wait) } });
+  asked.count(ip);
+
+  const body: any = await req.json().catch(() => ({}));
+  const email = String(body?.email ?? "").toLowerCase().trim();
+  after(async () => {
+    try {
+      await connectDb();
+      await sendResetLink(email);
+    } catch (e) {
+      console.error("[reset] not sent:", String(e).slice(0, 200));
+    }
+  });
   return NextResponse.json({ ok: true });
 }

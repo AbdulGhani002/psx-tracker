@@ -142,7 +142,7 @@ export async function HoldingTab() {
       <Card className="mt-3">
         <HoldingsTable rows={rows} staleAfterDays={STALE_AFTER_DAYS} />
         {summary.parked.length > 0 && <p className="mt-3 text-[11.5px] text-muted">{summary.parked.filter((p) => p.shares > 0).map((p) => p.symbol).join(", ")} {summary.parked.filter((p) => p.shares > 0).length === 1 ? "is" : "are"} parked: out of this table and the weights, in the totals above.</p>}
-        {shariah && shariah.totalValue > 0 && (
+        {shariah && shariah.totalValue > 0 && shariah.unknownValue === 0 && (
           <p className="mt-4 text-[12px] text-muted leading-relaxed">
             KMI screen: <span className="mono-num">{Math.round((shariah.compliantValue / shariah.totalValue) * 100)}%</span> of your equity value sits in KMI index members.
             {shariah.totalPurification > 0 && <> Purification due on {shariah.taxYearLabel} dividends: <span className="mono-num">Rs {Math.round(shariah.totalPurification).toLocaleString("en-PK")}</span>.</>} Membership of the Meezan-screened KMI indices is a proxy for the full screen, not a fatwa.

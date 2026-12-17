@@ -173,7 +173,7 @@ export function SellPlanPanel(p: Props) {
               placeholder='"FY operating cash flow negative two years running" — a number or event, not "if things go bad"' />
             <Button variant="outline" onClick={() => { if (newInv.trim().length >= 10) { set("invalidators", [...plan.invalidators, { text: newInv.trim(), occurredAt: "" }]); setNewInv(""); } }}>Add</Button>
           </div>
-          <p className="text-[10px] text-muted mt-1">Marking one TRUE fires the thesis-broken trigger on the Decisions page. That&apos;s the point.</p>
+          <p className="text-[10px] text-muted mt-1">Marking one TRUE sends the thesis-broken alert every week until you act.</p>
         </div>
 
         {p.sharesHeld <= 0 && (

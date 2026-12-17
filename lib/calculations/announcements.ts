@@ -243,7 +243,7 @@ export function classifyAnnouncement(title: string): AnnouncementKind {
   const t = String(title ?? "").toLowerCase();
   if (/board\s*meeting|board\s*of\s*directors[^.]*meeting|closed\s*period/.test(t)) return "board";
   if (/dividend|bonus\s*(issue|shares)|right\s*(issue|shares)|book\s*clos|entitlement|payout/.test(t)) return "payout";
-  if (/financial\s*(results|statements|accounts)|quarterly\s*(report|accounts)|half[\s-]*year|annual\s*(report|accounts)|transmission of/.test(t)) return "results";
+  if (/financial\s*(results?|statements?|accounts)|quarterly\s*(report|accounts)|half[\s-]*year|annual\s*(report|accounts)|transmission of/.test(t)) return "results";
   if (/annual\s*general\s*meeting|extraordinary\s*general|\beogm\b|\bagm\b/.test(t)) return "agm";
   if (/material\s*information/.test(t)) return "material";
   return "other";

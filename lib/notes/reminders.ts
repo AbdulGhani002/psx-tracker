@@ -4,11 +4,43 @@
 
 export type NoteTrade = { id: string; symbol: string; type: "BUY" | "SELL"; date: string; price: number; note: string };
 
-// Notes the app wrote itself are not reasons.
-export const isReason = (note: string) => {
-  const n = note.trim();
-  return n.length >= 3 && !/^imported\b/i.test(n) && !/figures typed in/i.test(n) && !/^auto\b/i.test(n);
-};
+// Paperwork in a trade's note: where its figures came from (the broker's
+// confirmations and cashbooks, NCCPL's certificates, imports, fees worked
+// out, corrections), not why it was made.
+const PAPER = [
+  /^(?:imported|auto)\b/i,
+  /figures typed in/i,
+  /\bBMA\s+(?:note|purchase|sale|cashbook|voucher)\b/i,
+  /\bNCCPL\b/i,
+  /\bcontract\s+note\b/i,
+  /\bnote\s+\d{4}-\d{2}-\d{2}\b/i,
+  /\best\.?\s+fees\b/i,
+  /\bcomm(?:ission)?\b[^a-z]*\+\s*SST\b|\+\s*SST\b/i,
+  /^manual entry\b/i,
+  /^opening position\b/i,
+  /^reconcil/i,
+  /^closes position;/i,
+  /^trade\s+\d{4,}/i,
+  /^proceeds\s+[\d,.]+/i,
+];
+const WHY = /(?:^|\n)\s*Why:\s*([\s\S]+)$/i;
+
+// The reason in a trade's note, or null: what stands after "Why:", or the
+// whole note when it is not paperwork.
+export function reasonOf(note: string | null | undefined): string | null {
+  const n = String(note ?? "").trim();
+  const said = (WHY.exec(n)?.[1] ?? (PAPER.some((p) => p.test(n)) ? "" : n)).trim();
+  return said.length >= 3 ? said : null;
+}
+export const isReason = (note: string) => reasonOf(note) != null;
+
+// The note with another reason in it (none: an empty one); paperwork stays.
+export function withReason(note: string | null | undefined, reason: string): string {
+  const base = String(note ?? "").trim().replace(WHY, "").trim();
+  const paper = base !== "" && reasonOf(base) == null ? base : "";
+  const why = reason.trim();
+  return paper ? (why ? `${paper}\nWhy: ${why}` : paper) : why;
+}
 
 export function addMonths(date: string, months: number): string {
   const d = new Date(date + "T00:00:00Z");

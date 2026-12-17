@@ -5,7 +5,7 @@
 //   npx tsx scripts/test-trade-review.ts
 
 import { reviewSale } from "../lib/analytics/sale-review";
-import { addMonths, dueNotes, isReason, noteMessage } from "../lib/notes/reminders";
+import { addMonths, dueNotes, isReason, noteMessage, reasonOf, withReason } from "../lib/notes/reminders";
 import { juneDue, juneMessage } from "../lib/tax/june";
 
 let pass = 0, fail = 0;
@@ -33,6 +33,19 @@ check("no series kept: the latest close against the sale price", near(noBars.cha
 check("nothing since the sale: no review", reviewSale(sale, [], { date: "2026-10-13", close: 48 }, [], 15).diff === null);
 
 check("reasons, not the app's own notes", isReason("Cheap after results, PE 4") && !isReason("Imported") && !isReason("auto from announcement") && !isReason("ok"));
+const paperwork = [
+  "FY26 NCCPL certificate", "FY26 NCCPL certificate (3 tax lots, settlement date)", "BMA purchase confirmation 12345 (market rate, comm 22.80 + SST 3.42)", "BMA sale confirmation 12345 (market rate, comm 22.80 + SST 3.42)",
+  "BMA note 2026-11-12 (comm+SST)", "BMA note 12345 (comm+SST) fill 1 of 2", "BMA cashbook 18 Nov 2026, trade 90000001: brokerage 46.94 + FED 7.04", "BMA cashbook 18 Nov 2026, trades 90000001, 90000002 and 90000003 (56 + 28 + 116): brokerage 167.64 + FED 25.15",
+  "est fees @ broker 0.15%+SST", "est fees @0.15%+SST; price read as 99.5 from msg 4", "Contract note 12-Jul (comm+SST)", "Trade 90000001 (settles 20 Nov)", "Manual entry (market rate, comm 0.15% + SST)", "proceeds 100+200+300 = 600 (net of fees",
+  "closes position; est price=4-Jul EOD quote + est fees 0.15%+SST - correct from contract note", "Opening position carried into FY26", "Reconciliation to the CDC balances of 5 Sep 2026", "AKD Securities note 2026-12-17 (parsed generically, charges split by value)", "",
+];
+check("the broker's paperwork is never a reason", paperwork.every((n) => reasonOf(n) === null), paperwork.filter((n) => reasonOf(n) !== null));
+const said = ["BMA's research says 650", "Cheap after results, PE 4", "proceeds from LUCK, want more banks", "commission free week", "note to self: sell at 600", "trade idea from the swing page"];
+check("a reason that only sounds like it is kept", said.every((n) => reasonOf(n) === n), said.filter((n) => reasonOf(n) !== n));
+const fill = "BMA cashbook 18 Nov 2026, trade 90000001: brokerage 46.94 + FED 7.04";
+check("a reason goes under the paperwork, and is the only part shown", withReason(fill, "cheap") === `${fill}\nWhy: cheap` && reasonOf(withReason(fill, "cheap")) === "cheap");
+check("a second one takes its place", withReason(withReason(fill, "cheap"), "for the dividend") === `${fill}\nWhy: for the dividend` && withReason("cheap", "for the dividend") === "for the dividend");
+check("and it can be taken away", withReason(withReason(fill, "cheap"), "") === fill && withReason("cheap", "") === "");
 check("months on, the month end kept", addMonths("2026-01-31", 3) === "2026-04-30" && addMonths("2025-10-14", 12) === "2026-10-14");
 const trades = [
   { id: "a", symbol: "PTL", type: "BUY" as const, date: "2026-07-14", price: 62, note: "Tyres demand up, cheap" },
